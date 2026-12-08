@@ -6,7 +6,7 @@ plugins {
 android {
  namespace = "com.aqlam.reader"
  compileSdk = 35
- defaultConfig { applicationId = "com.aqlam.reader"; minSdk = 26; targetSdk = 35; versionCode = 24; versionName = "0.24.0" }
+ defaultConfig { applicationId = "com.aqlam.reader"; minSdk = 26; targetSdk = 35; versionCode = 25; versionName = "0.25.0" }
  buildFeatures { compose = true }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }

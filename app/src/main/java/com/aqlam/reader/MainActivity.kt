@@ -87,10 +87,26 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+ private var customFamily by mutableStateOf<androidx.compose.ui.text.font.FontFamily?>(null)
+ private fun loadCustomFont():androidx.compose.ui.text.font.FontFamily?=try{
+  val f=File(filesDir,"custom-font.otf")
+  if(f.isFile)androidx.compose.ui.text.font.FontFamily(android.graphics.Typeface.createFromFile(f))else null
+ }catch(e:Exception){null}
+ private fun importCustomFont(uri:Uri):androidx.compose.ui.text.font.FontFamily?{
+  val temp=File(filesDir,"custom-font.part")
+  return try{
+   val input=contentResolver.openInputStream(uri) ?: return null
+   input.use{src->temp.outputStream().use{dst->val buffer=ByteArray(8192);var total=0;while(true){val n=src.read(buffer);if(n<0)break;total+=n;require(total<=10000000);dst.write(buffer,0,n)}}}
+   val typeface=android.graphics.Typeface.createFromFile(temp)
+   require(temp.renameTo(File(filesDir,"custom-font.otf")))
+   androidx.compose.ui.text.font.FontFamily(typeface)
+  }catch(e:Exception){null}finally{temp.delete()}
+ }
  private val coverCache=object:android.util.LruCache<String,Bitmap>(16*1024*1024){override fun sizeOf(key:String,value:Bitmap)=value.allocationByteCount}
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
   enableEdgeToEdge()
+  customFamily=loadCustomFont()
   val prefs = getSharedPreferences("mira", MODE_PRIVATE)
   val library = File(filesDir, "books").apply { mkdirs() }
   setContent {
@@ -172,7 +188,15 @@ class MainActivity : ComponentActivity() {
    var info by remember { mutableStateOf<BookEntry?>(null) }
    var removeShelf by remember { mutableStateOf<Shelf?>(null) }
    var titleStyle by remember{mutableIntStateOf(prefs.getInt("titleStyle",0).coerceIn(0,4))}
-   var fontChoice by remember{mutableIntStateOf(prefs.getInt("fontChoice",4).coerceIn(0,4))}
+   var fontChoice by remember{mutableIntStateOf(prefs.getInt("fontChoice",4).coerceIn(0,5))}
+   var fontImportStatus by remember{mutableStateOf("")}
+   val fontPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+    if(uri!=null)scope.launch{
+     val loaded=withContext(Dispatchers.IO){importCustomFont(uri)}
+     if(loaded!=null){customFamily=loaded;fontChoice=5;prefs.edit().putInt("fontChoice",5).apply();fontImportStatus=if(arabic)"تم استيراد الخط" else "Font imported"}
+     else fontImportStatus=if(arabic)"تعذر فتح الخط" else "Unable to load font"
+    }
+   }
    var cropY by remember{mutableFloatStateOf(prefs.getFloat("cropY",.5f))}
    var cropHeight by remember{mutableFloatStateOf(prefs.getFloat("cropHeight",1f))}
    var effects by remember { mutableStateOf(prefs.getBoolean("effects",true)) }
@@ -265,7 +289,9 @@ class MainActivity : ComponentActivity() {
          TextButton(onClick={bgTarget=6;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "اختيار الصورة البانورامية" else "Choose panoramic image")}
          tabs.forEachIndexed { i,label -> Row(verticalAlignment=Alignment.CenterVertically) { Text(label,Modifier.weight(1f));TextButton(onClick={bgTarget=backgroundSlot(i);bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "صورة" else "Image")};TextButton(onClick={File(filesDir,"bg"+backgroundSlot(i)).delete();bgRevision++}){Text(if(arabic) "إزالة" else "Remove")} } }
          Text(if(arabic)"خط التطبيق" else "App font")
-         (if(arabic)listOf("النظام","نسخي","بسيط","أحادي","El Messiri")else listOf("System","Serif","Sans","Monospace","El Messiri")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==i,{fontChoice=i;prefs.edit().putInt("fontChoice",i).apply()});Text(n)}}
+         OutlinedButton(onClick={fontPicker.launch(arrayOf("*/*"))}){Text(if(arabic)"استيراد خط مرخص OTF / TTF" else "Import licensed OTF / TTF")}
+         if(fontImportStatus.isNotBlank())Text(fontImportStatus,style=MaterialTheme.typography.labelSmall)
+         ((if(arabic)listOf("النظام","نسخي","بسيط","أحادي","El Messiri")else listOf("System","Serif","Sans","Monospace","El Messiri"))+if(customFamily!=null)listOf(if(arabic)"الخط المستورد" else "Imported font")else emptyList()).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==i,{fontChoice=i;prefs.edit().putInt("fontChoice",i).apply()});Text(n)}}
          Text(if(arabic)"تأثير العنوان" else "Title effect")
          (if(arabic)listOf("خط متحرك","تلاشي","نبض","موجة","ميلان")else listOf("Underline","Fade","Pulse","Wave","Tilt")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(titleStyle==i,{titleStyle=i;prefs.edit().putInt("titleStyle",i).apply()});Text(n)}}
          if(panoramic){
@@ -282,25 +308,36 @@ class MainActivity : ComponentActivity() {
          var expanded by remember { mutableStateOf(false) }
          Box { Button(onClick={expanded=true}) { Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(18.dp).background(colors[theme])); Spacer(Modifier.width(8.dp)); Text(names[theme]) } }; DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) { names.forEachIndexed { i,n -> DropdownMenuItem(text={Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(22.dp).background(colors[i])); Spacer(Modifier.width(12.dp)); Text(n) }},onClick={theme=i;expanded=false;prefs.edit().putInt("theme",i).apply()}) } } }
         } else if(page==2) {
-         Button(onClick={shelfName="";editShelf=Shelf(UUID.randomUUID().toString(),"",emptyList())}) { Text(if(arabic) "إنشاء رف جديد" else "Create shelf") }
-         Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic)"رفوف تلقائية" else "Automatic shelves",Modifier.weight(1f));Switch(autoShelves,{autoShelves=it;prefs.edit().putBoolean("autoShelves",it).apply()})}
-         val automatic=remember(visibleBooks,arabic,autoShelves,contentCategories){if(autoShelves) visibleBooks.groupBy{contentCategories[it.path] ?: classify(it,arabic)}.map{(name,members)->Shelf("auto:"+name,name,members.map{it.path})}.sortedBy{it.name} else emptyList()}
+         var shelfOrder by remember{mutableStateOf(loadPaths(prefs.getString("shelfOrder","[]") ?: "[]"))}
+         val automatic=remember(visibleBooks,arabic,autoShelves,contentCategories){if(autoShelves)visibleBooks.groupBy{contentCategories[it.path] ?: classify(it,arabic)}.map{(name,members)->Shelf("auto:"+name,name,members.map{it.path})}.sortedBy{it.name} else emptyList()}
+         val allShown=shelves.filter{sh->sh.paths.isEmpty() || visibleBooks.any{it.path in sh.paths} || books.none{it.path in sh.paths}}+automatic
+         val shown=allShown.sortedBy{sh->shelfOrder.indexOf(sh.id).let{if(it<0)Int.MAX_VALUE else it}}
          val shelfState=rememberLazyListState()
-         LazyColumn(Modifier.weight(1f),state=shelfState,verticalArrangement=Arrangement.spacedBy(16.dp)) {
-          items(shelves.filter{sh->sh.paths.isEmpty() || visibleBooks.any{it.path in sh.paths} || books.none{it.path in sh.paths}}+automatic,key={it.id}) { shelf ->
+         LazyColumn(Modifier.weight(1f).clipToBounds(),state=shelfState,verticalArrangement=Arrangement.spacedBy(16.dp)) {
+          item(key="shelf-header"){
+           Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedButton(onClick={shelfName="";editShelf=Shelf(UUID.randomUUID().toString(),"",emptyList())},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=8.dp)){Text(if(arabic)"＋ رف جديد" else "+ New shelf",maxLines=1)}
+            FilterChip(selected=autoShelves,onClick={autoShelves=!autoShelves;prefs.edit().putBoolean("autoShelves",autoShelves).apply()},label={Text(if(arabic)"رفوف تلقائية" else "Auto shelves",maxLines=1)})
+           }
+          }
+          items(shown,key={it.id}) { shelf ->
            var drag by remember { mutableFloatStateOf(0f) }
            Column(Modifier.zIndex(if(drag!=0f) 1f else 0f).graphicsLayer { translationY=drag }) {
             Row(verticalAlignment=Alignment.CenterVertically) {
              Text(shelf.name,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-             if(!shelf.id.startsWith("auto:")) Text("↕",Modifier.pointerInput(shelf.id,shelves) { detectDragGesturesAfterLongPress(onDragStart={drag=0f},onDragCancel={drag=0f},onDragEnd={
-              val from=shelves.indexOfFirst { it.id==shelf.id }
-              val current=shelfState.layoutInfo.visibleItemsInfo.firstOrNull { it.key==shelf.id }
-              val center=(current?.let { it.offset+it.size/2 } ?: 0)+drag
-              val targetKey=shelfState.layoutInfo.visibleItemsInfo.filter{item->shelves.any{it.id==item.key}}.minByOrNull { abs(it.offset+it.size/2-center) }?.key
-              val to=shelves.indexOfFirst{it.id==targetKey}.takeIf{it>=0} ?: from
-              if(from>=0 && from!=to) saveShelves(shelves.toMutableList().apply { add(to,removeAt(from)) })
+             Text("↕",Modifier.pointerInput(shelf.id,shown,shelfOrder) { detectDragGesturesAfterLongPress(onDragStart={drag=0f},onDragCancel={drag=0f},onDragEnd={
+              val current=shelfState.layoutInfo.visibleItemsInfo.firstOrNull{it.key==shelf.id}
+              val center=(current?.let{it.offset+it.size/2} ?: 0)+drag
+              val target=shelfState.layoutInfo.visibleItemsInfo.filter{item->shown.any{it.id==item.key}}.minByOrNull{abs(it.offset+it.size/2-center)}?.key
+              val ids=shown.map{it.id}.toMutableList()
+              val from=ids.indexOf(shelf.id);val to=ids.indexOf(target)
+              if(from>=0 && to>=0 && from!=to){
+               ids.add(to,ids.removeAt(from))
+               shelfOrder=ids+shelfOrder.filterNot{it in ids}
+               prefs.edit().putString("shelfOrder",JSONArray(shelfOrder).toString()).apply()
+              }
               drag=0f
-             }) { change,amount -> change.consume();drag+=amount.y } }.sizeIn(minWidth=56.dp,minHeight=56.dp).padding(16.dp),fontSize=26.sp)
+             }){change,amount->change.consume();drag+=amount.y} }.sizeIn(minWidth=48.dp,minHeight=48.dp).padding(12.dp),fontSize=23.sp)
              var options by remember { mutableStateOf(false) }
              if(!shelf.id.startsWith("auto:")) Box { TextButton(onClick={options=true},modifier=Modifier.sizeIn(minWidth=56.dp,minHeight=56.dp)) { Text("⋮",fontSize=28.sp) }; DropdownMenu(options,{options=false}) {
               DropdownMenuItem(text={Text(if(arabic)"إضافة كتب" else "Add books")},onClick={options=false;pickerShelf=shelf})
@@ -587,8 +624,8 @@ class MainActivity : ComponentActivity() {
   }
   LaunchedEffect(landscape){requestedOrientation=if(landscape)android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED}
   BackHandler(enabled=controls){controls=false}
-  var dual by remember{mutableStateOf(prefs.getBoolean("dual",true))}
-  var readerFamily by remember{mutableIntStateOf(prefs.getInt("readerFamily",4).coerceIn(0,4))}
+  var dual by remember{mutableStateOf(prefs.getBoolean("spreadExplicit",false))}
+  var readerFamily by remember{mutableIntStateOf(prefs.getInt("readerFamily",4).coerceIn(0,5))}
   val paperColor=when(paper){1->Color(0xFFF5E8CD);2->Color(0xFF16191D);3->Color(0xFFDFE9D9);else->MaterialTheme.colorScheme.surface}
   val inkColor=when(paper){1,3->Color(0xFF302C24);2->Color(0xFFD5D0C4);else->MaterialTheme.colorScheme.onSurface}
   if(readerSettings) AlertDialog(onDismissRequest={readerSettings=false},title={Text(if(arabic)"إعدادات القراءة" else "Reading settings")},text={Column(Modifier.verticalScroll(rememberScrollState())){
@@ -598,8 +635,12 @@ class MainActivity : ComponentActivity() {
    Slider(spacing,{spacing=it;prefs.edit().putFloat("readerSpacing",it).apply()},valueRange=1.1f..2.2f)
    Text((if(arabic)"الهوامش: " else "Margins: ")+margin.toInt())
    Slider(margin,{margin=it;prefs.edit().putFloat("readerMargin",it).apply()},valueRange=4f..32f)
-   Row(verticalAlignment=Alignment.CenterVertically){Switch(dual,{dual=it;prefs.edit().putBoolean("dual",it).apply()});Text(if(arabic)"صفحتان للشاشات الكبيرة" else "Two pages on large screens")}
-   (if(arabic)listOf("خط النظام","نسخي","بسيط","أحادي","El Messiri")else listOf("System","Serif","Sans","Monospace","El Messiri")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(readerFamily==i,{readerFamily=i;prefs.edit().putInt("readerFamily",i).apply()});Text(n)}}
+   Text(if(arabic)"عدد الصفحات في العرض الأفقي" else "Pages in landscape")
+   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    FilterChip(!dual,{dual=false;prefs.edit().putBoolean("spreadExplicit",false).apply()},{Text(if(arabic)"صفحة واحدة" else "One page")})
+    FilterChip(dual,{dual=true;vertical=false;prefs.edit().putBoolean("spreadExplicit",true).putBoolean("vertical",false).apply()},{Text(if(arabic)"صفحتان" else "Two pages")})
+   }
+   ((if(arabic)listOf("خط النظام","نسخي","بسيط","أحادي","El Messiri")else listOf("System","Serif","Sans","Monospace","El Messiri"))+if(customFamily!=null)listOf(if(arabic)"الخط المستورد" else "Imported font")else emptyList()).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(readerFamily==i,{readerFamily=i;prefs.edit().putInt("readerFamily",i).apply()});Text(n)}}
    Text(if(arabic)"لون الورق" else "Paper color")
    (if(arabic)listOf("حسب الثيم","ورقي دافئ","ليلي","أخضر هادئ")else listOf("Theme","Sepia","Night","Soft green")).forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(paper==i,{paper=i;prefs.edit().putInt("readerPaper",i).apply()});Text(label)}}
    if(pdf)Text(if(arabic)"حجم الخط والتباعد والهوامش للكتب النصية فقط" else "Font size, spacing and margins apply to text books only")
@@ -640,7 +681,27 @@ class MainActivity : ComponentActivity() {
     fun saveMark(index:Int,y:Float){val key=index.toString()+":"+y.coerceIn(0f,1f);markers=markers+key;prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply();markMode=false}
     val body: @Composable (Int)->Unit = { index ->
      val offset=if(dual && !vertical && state.layoutInfo.visiblePagesInfo.size>=2)abs(state.currentPageOffsetFraction) else abs(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(0f,1f)
-     Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode){detectTapGestures(onTap={if(markMode){saveMark(index,it.y/size.height);controls=true}else controls=!controls},onDoubleTap={zoom=if(zoom>1f)1f else 2.5f;pan=Offset.Zero})}.pointerInput(index){awaitEachGesture { awaitFirstDown(requireUnconsumed=false);do { val event=awaitPointerEvent();val fingers=event.changes.count{it.pressed};if(fingers>=2 || zoom>1f){val factor=event.calculateZoom();val delta=event.calculatePan();zoom=(zoom*factor).coerceIn(1f,5f);pan=if(zoom==1f)Offset.Zero else pan+delta;event.changes.forEach{it.consume()}} } while(event.changes.any{it.pressed}) }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX};if(effect==3 && offset>.001f){cameraDistance=16f*density;rotationY=(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(-1f,1f)*-65f;alpha=1f-offset*.25f;shadowElevation=offset*24f;transformOrigin=androidx.compose.ui.graphics.TransformOrigin(if(state.currentPage-index+state.currentPageOffsetFraction>0)0f else 1f,.5f)} },contentAlignment=Alignment.Center) {
+     Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode){detectTapGestures(onTap={if(markMode){saveMark(index,it.y/size.height);controls=true}else controls=!controls},onDoubleTap={tap->if(zoom>1.01f){zoom=1f;pan=Offset.Zero}else{zoom=2.5f;pan=(Offset(size.width/2f,size.height/2f)-tap)*1.5f};controls=false})}.pointerInput(index){awaitEachGesture {
+      awaitFirstDown(requireUnconsumed=false)
+      var dragging=false
+      var accumulated=Offset.Zero
+      do{
+       val event=awaitPointerEvent()
+       val fingers=event.changes.count{it.pressed}
+       val delta=event.calculatePan()
+       accumulated+=delta
+       if(fingers>=2)dragging=true
+       else if(zoom>1.01f && accumulated.getDistance()>viewConfiguration.touchSlop)dragging=true
+       if(dragging && fingers>0){
+        zoom=(zoom*event.calculateZoom()).coerceIn(1f,5f)
+        val next=pan+delta
+        val xLimit=size.width*(zoom-1f)/2
+        val yLimit=size.height*(zoom-1f)/2
+        pan=if(zoom<=1.01f)Offset.Zero else Offset(next.x.coerceIn(-xLimit,xLimit),next.y.coerceIn(-yLimit,yLimit))
+        event.changes.filter{it.pressed && it.previousPressed && it.position!=it.previousPosition}.forEach{it.consume()}
+       }
+      }while(event.changes.any{it.pressed})
+     }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX};if(effect==3 && offset>.001f){cameraDistance=16f*density;rotationY=(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(-1f,1f)*-65f;alpha=1f-offset*.25f;shadowElevation=offset*24f;transformOrigin=androidx.compose.ui.graphics.TransformOrigin(if(state.currentPage-index+state.currentPageOffsetFraction>0)0f else 1f,.5f)} },contentAlignment=Alignment.Center) {
       Box(Modifier.fillMaxSize().background(paperColor).graphicsLayer { scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y }) {
       if(pdf) { val bmp by produceState<Bitmap?>(null,book.path,index){value=withContext(Dispatchers.IO){pdfPage(book.path,index,1200).first}};if(bmp!=null) Image(bmp!!.asImageBitmap(),book.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) else CircularProgressIndicator() }
       else Text(highlightText(chunks[index],highlight,markColors[markColor]),Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),style=MaterialTheme.typography.bodyLarge,fontFamily=family(readerFamily),fontSize=fontSize.sp,lineHeight=(fontSize*spacing).sp,color=inkColor)
@@ -649,7 +710,7 @@ class MainActivity : ComponentActivity() {
      }
     }
     BoxWithConstraints(Modifier.fillMaxSize()){
-     if(!vertical && dual && maxWidth>=720.dp){
+     if(!vertical && dual && (maxWidth>maxHeight || maxWidth>=720.dp)){
       val width=maxWidth
       HorizontalPager(state,Modifier.fillMaxSize(),pageSize=androidx.compose.foundation.pager.PageSize.Fixed((width-8.dp)/2),pageSpacing=8.dp,userScrollEnabled=zoom==1f && !markMode){body(it)}
      }else if(vertical)VerticalPager(state,Modifier.fillMaxSize(),userScrollEnabled=zoom==1f && !markMode){body(it)}else HorizontalPager(state,Modifier.fillMaxSize(),userScrollEnabled=zoom==1f && !markMode){body(it)}
@@ -698,6 +759,7 @@ class MainActivity : ComponentActivity() {
       Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")};Text(book.name,Modifier.weight(1f),maxLines=1);TextButton(onClick={controls=false}){Text("×")}}
       Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
        TextButton(onClick={landscape=!landscape;prefs.edit().putBoolean("landscape",landscape).apply()}){Text(if(landscape){if(arabic)"عمودي الشاشة" else "Auto rotate"}else{if(arabic)"عرض الشاشة" else "Landscape"})}
+       TextButton(onClick={dual=!dual;if(dual)vertical=false;prefs.edit().putBoolean("spreadExplicit",dual).putBoolean("vertical",vertical).apply()}){Text(if(dual){if(arabic)"صفحتان" else "Two pages"}else{if(arabic)"صفحة واحدة" else "One page"})}
        TextButton(onClick={vertical=!vertical;prefs.edit().putBoolean("vertical",vertical).apply()}){Text(if(vertical){if(arabic)"تقليب عمودي" else "Vertical pages"}else{if(arabic)"تقليب أفقي" else "Horizontal pages"})}
        TextButton(onClick={effect=(effect+1)%4;prefs.edit().putInt("effect",effect).apply()}){Text((if(arabic)"تأثير: " else "Effect: ")+(if(arabic)listOf("بدون","تلاشي","تكبير","ورق 3D")else listOf("None","Fade","Scale","3D"))[effect])}
        TextButton(onClick={readerSettings=true}){Text(if(arabic)"المظهر" else "Appearance")}
@@ -756,19 +818,7 @@ class MainActivity : ComponentActivity() {
  private fun formatOf(book:BookEntry)=book.name.substringAfterLast('.').lowercase().let{if(it=="htm")"html" else it}
  private fun backgroundSlot(page:Int)=when(page){3->4;4->3;else->page}
  @Composable private fun TabGlyph(index:Int,label:String,modifier:Modifier=Modifier){
-  val color=LocalContentColor.current
-  Canvas(modifier.size(26.dp).semantics{contentDescription=label}){
-   val u=size.width/24f
-   fun line(x:Float,y:Float,a:Float,b:Float){drawLine(color,Offset(x*u,y*u),Offset(a*u,b*u),2*u,cap=androidx.compose.ui.graphics.StrokeCap.Round)}
-   fun rect(x:Float,y:Float,w:Float,h:Float){drawRect(color,Offset(x*u,y*u),androidx.compose.ui.geometry.Size(w*u,h*u),style=androidx.compose.ui.graphics.drawscope.Stroke(1.8f*u))}
-   when(index){
-    0->{line(2f,11f,12f,3f);line(12f,3f,22f,11f);rect(5f,11f,14f,10f);rect(10f,14f,4f,7f)}
-    1->{rect(3f,4f,8f,16f);rect(13f,4f,8f,16f);line(6f,8f,9f,8f);line(15f,8f,18f,8f)}
-    2->{rect(3f,3f,18f,18f);line(3f,12f,21f,12f);line(8f,4f,8f,11f);line(13f,4f,13f,11f);line(8f,13f,8f,20f);line(16f,13f,16f,20f)}
-    3->{drawCircle(color,7*u,Offset(10*u,10*u),style=androidx.compose.ui.graphics.drawscope.Stroke(2*u));line(15f,15f,21f,21f)}
-    else->{drawCircle(color,7*u,Offset(12*u,12*u),style=androidx.compose.ui.graphics.drawscope.Stroke(2*u));drawCircle(color,2.5f*u,Offset(12*u,12*u));for(i in 0..7){val a=i*Math.PI/4;line((12+8*kotlin.math.cos(a)).toFloat(),(12+8*kotlin.math.sin(a)).toFloat(),(12+10*kotlin.math.cos(a)).toFloat(),(12+10*kotlin.math.sin(a)).toFloat())}}
-   }
-  }
+  Icon(painter=androidx.compose.ui.res.painterResource(listOf(R.drawable.tab_house,R.drawable.tab_book,R.drawable.tab_library,R.drawable.tab_compass,R.drawable.tab_settings)[index]),contentDescription=label,modifier=modifier.size(26.dp))
  }
  private fun highlightText(text:String,phrase:String,color:Color):androidx.compose.ui.text.AnnotatedString=androidx.compose.ui.text.buildAnnotatedString{
   append(text)
@@ -789,7 +839,7 @@ class MainActivity : ComponentActivity() {
    Text(answer)
   }},confirmButton={TextButton(onClick=close){Text(if(arabic)"إغلاق" else "Close")}})
  }
- private fun family(i:Int)=when(i){1->androidx.compose.ui.text.font.FontFamily.Serif;2->androidx.compose.ui.text.font.FontFamily.SansSerif;3->androidx.compose.ui.text.font.FontFamily.Monospace;4->androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.el_messiri,FontWeight.Normal));else->androidx.compose.ui.text.font.FontFamily.Default}
+ private fun family(i:Int)=when(i){1->androidx.compose.ui.text.font.FontFamily.Serif;2->androidx.compose.ui.text.font.FontFamily.SansSerif;3->androidx.compose.ui.text.font.FontFamily.Monospace;4->androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.el_messiri,FontWeight.Normal));5->customFamily ?: androidx.compose.ui.text.font.FontFamily.Default;else->androidx.compose.ui.text.font.FontFamily.Default}
  private fun appTypography(i:Int):Typography{val t=Typography();val f=family(i);return t.copy(displayLarge=t.displayLarge.copy(fontFamily=f),displayMedium=t.displayMedium.copy(fontFamily=f),displaySmall=t.displaySmall.copy(fontFamily=f),headlineLarge=t.headlineLarge.copy(fontFamily=f),headlineMedium=t.headlineMedium.copy(fontFamily=f),headlineSmall=t.headlineSmall.copy(fontFamily=f),titleLarge=t.titleLarge.copy(fontFamily=f),titleMedium=t.titleMedium.copy(fontFamily=f),titleSmall=t.titleSmall.copy(fontFamily=f),bodyLarge=t.bodyLarge.copy(fontFamily=f),bodyMedium=t.bodyMedium.copy(fontFamily=f),bodySmall=t.bodySmall.copy(fontFamily=f),labelLarge=t.labelLarge.copy(fontFamily=f),labelMedium=t.labelMedium.copy(fontFamily=f),labelSmall=t.labelSmall.copy(fontFamily=f))}
  private fun readSample(book:BookEntry):String=try{
   val ext=book.name.substringAfterLast('.').lowercase()
