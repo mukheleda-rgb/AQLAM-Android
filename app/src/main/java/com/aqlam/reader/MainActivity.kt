@@ -1,6 +1,14 @@
 package com.aqlam.reader
 
 import android.os.Bundle
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -129,6 +137,7 @@ class MainActivity : ComponentActivity() {
    var info by remember { mutableStateOf<BookEntry?>(null) }
    var removeShelf by remember { mutableStateOf<Shelf?>(null) }
    var effects by remember { mutableStateOf(prefs.getBoolean("effects",true)) }
+   var panoramic by remember { mutableStateOf(prefs.getBoolean("panoramic",false)) }
    var bgTarget by remember { mutableIntStateOf(0) }
    var bgRevision by remember { mutableIntStateOf(0) }
    var dim by remember { mutableFloatStateOf(prefs.getFloat("bgDim",.45f)) }
@@ -159,15 +168,22 @@ class MainActivity : ComponentActivity() {
       Row(Modifier.fillMaxSize()) {
        if(wide) { NavigationRail { tabs.forEachIndexed { i, title -> NavigationRailItem(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={Text(listOf("⌂","▤","▥","⚙")[i])},label={Text(title)}) } } }
      Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment=Alignment.CenterHorizontally) {
-      Text("AQLAM", fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp, fontWeight=FontWeight.Bold, color=MaterialTheme.colorScheme.primary.copy(alpha=if(effects) .7f+.3f*phase else 1f),modifier=Modifier.graphicsLayer { if(effects) { scaleX=1f+.035f*phase;scaleY=scaleX } })
+      Box(contentAlignment=Alignment.Center) {
+       val ink=MaterialTheme.colorScheme.primary
+       if(effects) Canvas(Modifier.width(220.dp).height(if(short) 36.dp else 58.dp)) {
+        for(i in 0..6) { val y=size.height*(.18f+i*.1f);drawLine(ink.copy(alpha=.12f),Offset(0f,y),Offset(size.width,y),1f) }
+        drawLine(ink.copy(alpha=.7f),Offset(size.width*phase,0f),Offset(size.width*phase-18f,size.height),3f)
+       }
+       Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.headlineLarge.copy(brush=Brush.horizontalGradient(listOf(ink,Color(0xFFD5A95C),ink),startX=if(effects) phase*100f-100f else 0f,endX=if(effects) phase*100f+180f else 200f)))
+      }
       Text("by MOKHALAD", fontSize=12.sp)
       if(!wide) TabRow(selectedTabIndex=pager.currentPage) {
        tabs.forEachIndexed { i, title -> Tab(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},text={Text(title,modifier=Modifier.graphicsLayer { if(effects && pager.currentPage==i) { scaleX=1f+.06f*phase;scaleY=scaleX } })}) }
       }
       HorizontalPager(state=pager,modifier=Modifier.weight(1f)) { page ->
        Box(Modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
-       val bg by produceState<Bitmap?>(null,page,bgRevision) { value=withContext(Dispatchers.IO) { try { android.graphics.BitmapFactory.decodeFile(File(filesDir,"bg"+page).path,android.graphics.BitmapFactory.Options().apply { inSampleSize=2 }) } catch(e:Exception){null} } }
-       bg?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop);Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=dim))) }
+       val bg by produceState<Bitmap?>(null,page,bgRevision,panoramic) { value=withContext(Dispatchers.IO) { try { android.graphics.BitmapFactory.decodeFile(File(filesDir,"bg"+if(panoramic) 4 else page).path,android.graphics.BitmapFactory.Options().apply { inSampleSize=2 }) } catch(e:Exception){null} } }
+       bg?.let { bitmap -> if(panoramic) { val slice=remember(bitmap,page) { val w=(bitmap.width/4).coerceAtLeast(1);Bitmap.createBitmap(bitmap,(page*w).coerceAtMost(bitmap.width-w),0,w,bitmap.height) };Image(slice.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop) } else Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop);Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=dim))) }
        Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().fillMaxHeight().then(if(page==1 || page==2) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(page==3) {
          Text(if(arabic) "تخصيص MIRA" else "MIRA customization",style=MaterialTheme.typography.headlineSmall)
@@ -176,6 +192,8 @@ class MainActivity : ComponentActivity() {
          Text(if(arabic) "شفافية البطاقات" else "Card opacity")
          Slider(value=opacity,onValueChange={opacity=it;prefs.edit().putFloat("opacity",it).apply()},valueRange=.15f..1f)
          Row(verticalAlignment=Alignment.CenterVertically) { Text(if(arabic) "تأثيرات العنوان والتبويبات" else "Title and tab effects",Modifier.weight(1f));Switch(effects,{effects=it;prefs.edit().putBoolean("effects",it).apply()}) }
+         Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic) "خلفية بانورامية" else "Panoramic background",Modifier.weight(1f));Switch(panoramic,{panoramic=it;prefs.edit().putBoolean("panoramic",it).apply()})}
+         TextButton(onClick={bgTarget=4;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "اختيار الصورة البانورامية" else "Choose panoramic image")}
          tabs.forEachIndexed { i,label -> Row(verticalAlignment=Alignment.CenterVertically) { Text(label,Modifier.weight(1f));TextButton(onClick={bgTarget=i;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "صورة" else "Image")};TextButton(onClick={File(filesDir,"bg"+i).delete();bgRevision++}){Text(if(arabic) "إزالة" else "Remove")} } }
          Text(if(arabic) "تعتيم الخلفية" else "Background dim")
          Slider(dim,{dim=it;prefs.edit().putFloat("bgDim",it).apply()})
@@ -210,18 +228,14 @@ class MainActivity : ComponentActivity() {
             val members=books.filter { it.path in shelf.paths }
             if(members.isEmpty()) Text(if(arabic) "أضف كتباً من المكتبة" else "Add books from library")
             LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)) { items(members,key={it.path}) { book -> BookTile(book, true, opacity, Modifier.width(120.dp),onLong={selected=book}){reader=book} } }
+            HorizontalDivider(Modifier.padding(top=12.dp))
            }
           }
          }
         } else {
          var menu by remember { mutableStateOf(false) }
          val header: @Composable () -> Unit = { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-         Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=opacity)),modifier=Modifier.fillMaxWidth()) {
-          Column(Modifier.padding(24.dp)) {
-           Text(if(page==0) { if(arabic) "مرحباً بك في أقلام" else "Welcome to AQLAM" } else { if(arabic) "مكتبة أقلام" else "AQLAM Library" },style=MaterialTheme.typography.headlineSmall)
-           Text(if(arabic) "الكتب: ${books.size}" else "Books: ${books.size}")
-          }
-         }
+         LibraryBanner(books,arabic,opacity,bg)
          if(!allowed) Button(onClick={requestAccess()},modifier=Modifier.fillMaxWidth()) { Text(if(arabic) "السماح بفحص جميع الملفات" else "Allow file scanning") }
          else OutlinedButton(enabled=!busy,onClick={scan()},modifier=Modifier.fillMaxWidth()) { Text(if(arabic) "إعادة فحص الذاكرة" else "Rescan storage") }
          if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -242,6 +256,8 @@ class MainActivity : ComponentActivity() {
 
          } }
          if(page==0) {
+          OnlineBooks(arabic,opacity,library){scan()}
+          HorizontalDivider()
           Text(if(arabic) "مكتبتك • ${books.size} كتاب" else "Your library • ${books.size} books",style=MaterialTheme.typography.titleLarge)
           if(!allowed) Button(onClick={requestAccess()}){Text(if(arabic) "السماح بفحص الملفات" else "Allow file scanning")}
           val byPath=remember(books){books.associateBy { it.path }}
@@ -255,7 +271,6 @@ class MainActivity : ComponentActivity() {
           HomeRow(if(arabic) "المفضلات" else "Favorites",books.filter { it.path in favorites },opacity,arabic,{reader=it},{selected=it})
           val pinned=shelves.firstOrNull { it.id==favoriteShelf }
           HomeRow((if(arabic) "الرف المفضل" else "Favorite shelf")+(pinned?.let { " • "+it.name } ?: ""),pinned?.paths?.mapNotNull { byPath[it] } ?: emptyList(),opacity,arabic,{reader=it},{selected=it})
-          OnlineBooks(arabic,opacity,library){scan()}
          } else {
           if(grid) LazyVerticalGrid(columns=GridCells.Adaptive(120.dp),modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
            item(span={GridItemSpan(maxLineSpan)}) { header() }
@@ -292,6 +307,7 @@ class MainActivity : ComponentActivity() {
  }
  private fun loadPaths(raw:String):List<String> = try { val a=JSONArray(raw);List(a.length()){a.getString(it)} } catch(e:Exception){emptyList()}
  @Composable private fun HomeRow(title:String,books:List<BookEntry>,opacity:Float,arabic:Boolean,open:(BookEntry)->Unit,options:(BookEntry)->Unit) {
+  HorizontalDivider(Modifier.padding(vertical=6.dp))
   Text(title,style=MaterialTheme.typography.titleLarge)
   if(books.isEmpty()) Text(if(arabic) "لا توجد كتب هنا بعد" else "No books yet",style=MaterialTheme.typography.bodySmall)
   else LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)) { items(books,key={it.path}) { book -> BookTile(book,true,opacity,Modifier.width(120.dp),onLong={options(book)}){open(book)} } }
@@ -304,9 +320,32 @@ class MainActivity : ComponentActivity() {
  }
  private fun onlineSearch(query:String,latest:Boolean):List<OnlineBook> {
   val q=java.net.URLEncoder.encode(query,"UTF-8")
-  val data=getJson("https://www.googleapis.com/books/v1/volumes?q="+q+"&maxResults=12"+if(latest) "&orderBy=newest" else "")
+  val data=getJson("https://www.googleapis.com/books/v1/volumes?q="+q+"&maxResults=12"+(if(latest) "&orderBy=newest" else ""))
   val arr=data.optJSONArray("items") ?: JSONArray()
   return List(arr.length()) { i -> val o=arr.getJSONObject(i);val v=o.optJSONObject("volumeInfo") ?: JSONObject();val authors=v.optJSONArray("authors");OnlineBook(v.optString("title"),authors?.optString(0) ?: "",android.text.Html.fromHtml(v.optString("description"),0).toString(),v.optString("infoLink").replace("http://","https://"),v.optJSONObject("imageLinks")?.optString("thumbnail")?.replace("http://","https://") ?: "","",v.optString("publishedDate")) }
+ }
+ private fun openLibrary(query:String,latest:Boolean):List<OnlineBook> {
+  val q=java.net.URLEncoder.encode(query,"UTF-8")
+  val a=getJson("https://openlibrary.org/search.json?q="+q+"&limit=12&fields=key,title,author_name,first_publish_year,cover_i"+(if(latest) "&sort=new" else "")).optJSONArray("docs") ?: JSONArray()
+  return List(a.length()){i -> val o=a.getJSONObject(i);val key=o.optString("key");val year=o.optString("first_publish_year");OnlineBook(o.optString("title"),o.optJSONArray("author_name")?.optString(0) ?: "","","https://openlibrary.org"+key,if(o.has("cover_i")) "https://covers.openlibrary.org/b/id/"+o.optInt("cover_i")+"-M.jpg" else "","",year)}
+ }
+ @Composable private fun LibraryBanner(books:List<BookEntry>,arabic:Boolean,opacity:Float,bg:Bitmap?) {
+  val base=remember(bg){if(bg!=null) Color(bg.getPixel(bg.width/2,bg.height/2)) else Color(0xFF173C3A)}
+  val motion=rememberInfiniteTransition(label="covers")
+  val shift by motion.animateFloat(-12f,12f,infiniteRepeatable(tween(2500),RepeatMode.Reverse),label="shift")
+  var start by remember { mutableIntStateOf(0) }
+  LaunchedEffect(books.size){while(books.isNotEmpty()){kotlinx.coroutines.delay(4000);start=(start+1)%books.size}}
+  Box(Modifier.fillMaxWidth().height(145.dp).clip(RoundedCornerShape(18.dp)).background(Brush.horizontalGradient(listOf(base,MaterialTheme.colorScheme.surfaceVariant))).clipToBounds()) {
+   Canvas(Modifier.fillMaxSize()){for(i in 0..9)drawLine(Color.White.copy(alpha=.08f),Offset(0f,i*size.height/8),Offset(size.width,i*size.height/8-50f),2f)}
+   Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically){
+    Box(Modifier.fillMaxWidth(.3f).fillMaxHeight().clipToBounds(),contentAlignment=Alignment.Center){
+     books.take(3).indices.forEach { i -> val book=books[(start+i)%books.size];val cover by produceState<Bitmap?>(null,book.path){value=withContext(Dispatchers.IO){if(book.name.endsWith(".pdf",true))pdfPage(book.path,0,180).first else epubCover(book.path)}}
+      Cover(book,cover,Modifier.width(56.dp).height(84.dp).graphicsLayer { rotationZ=30f;translationX=shift+(i-1)*19f;translationY=(i-1)*14f })
+     }
+    }
+    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){val label=if(arabic)"مكتبة أقلام" else "AQLAM Library";Text(label,fontSize=25.sp,fontWeight=FontWeight.Bold);Text(label,fontSize=25.sp,modifier=Modifier.graphicsLayer{scaleY=-1f;alpha=.19f});Text("${books.size}",style=MaterialTheme.typography.bodySmall)}
+   }
+  }
  }
  private fun freeBooks(query:String):List<OnlineBook> {
   val data=getJson("https://gutendex.com/books/?search="+java.net.URLEncoder.encode(query,"UTF-8"))
@@ -314,7 +353,7 @@ class MainActivity : ComponentActivity() {
   return List(minOf(arr.length(),12)) { i -> val o=arr.getJSONObject(i);val f=o.optJSONObject("formats") ?: JSONObject();OnlineBook(o.optString("title"),o.optJSONArray("authors")?.optJSONObject(0)?.optString("name") ?: "",o.optJSONArray("summaries")?.optString(0) ?: "", "https://www.gutenberg.org/ebooks/"+o.optInt("id"),f.optString("image/jpeg"),if(o.optBoolean("copyright",true)) "" else f.optString("application/epub+zip"),"") }
  }
  @Composable private fun OnlineBooks(arabic:Boolean,opacity:Float,library:File,onDownloaded:()->Unit) {
-  var query by remember { mutableStateOf(if(arabic) "علوم" else "science") }
+  var query by remember { mutableStateOf("science") }
   var submitted by remember { mutableStateOf(query) }
   var mode by remember { mutableIntStateOf(0) }
   var revision by remember { mutableIntStateOf(0) }
@@ -327,7 +366,7 @@ class MainActivity : ComponentActivity() {
   val scope=rememberCoroutineScope()
   LaunchedEffect(submitted,mode,revision) {
    loading=true;error=false;results=emptyList()
-   try { results=withContext(Dispatchers.IO){if(mode==1) freeBooks(submitted) else onlineSearch(submitted,mode==2)} }
+   try { results=withContext(Dispatchers.IO){if(mode==1) freeBooks(submitted) else { val primary=try { onlineSearch(submitted,mode==2) } catch(e:Exception){emptyList()};if(primary.isNotEmpty()) primary else openLibrary(submitted,mode==2) }} }
    catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){error=true} finally {loading=false}
   }
   Text(if(arabic) "اكتشف كتباً من الإنترنت" else "Discover books online",style=MaterialTheme.typography.titleLarge)
@@ -395,14 +434,24 @@ class MainActivity : ComponentActivity() {
     val total=if(pdf) count else chunks.size
     val state=rememberPagerState(initialPage=page.coerceIn(0,total-1)){total}
     LaunchedEffect(state.currentPage){page=state.currentPage;prefs.edit().putInt(book.path,page).apply()}
+    var zoom by remember(state.currentPage){mutableFloatStateOf(1f)}
+    var pan by remember(state.currentPage){mutableStateOf(Offset.Zero)}
+    var markers by remember(book.path){mutableStateOf(loadPaths(prefs.getString("marks:"+book.path,"[]") ?: "[]").toSet())}
+    var markMode by remember { mutableStateOf(false) }
+    fun saveMark(index:Int,y:Float){val key=index.toString()+":"+y.coerceIn(0f,1f);markers=markers+key;prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply();markMode=false}
+    Row { TextButton(onClick={markMode=!markMode}){Text(if(arabic) "تحديد موضع" else "Mark position")};TextButton(onClick={markers=markers.filterNot{it.substringBefore(":")==state.currentPage.toString()}.toSet();prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply()}){Text(if(arabic) "مسح العلامة" else "Clear mark")} }
+    if(markMode) Text(if(arabic) "المس السطر لتحديده" else "Tap the reading position")
     val body: @Composable (Int)->Unit = { index ->
      val offset=abs(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(0f,1f)
-     Box(Modifier.fillMaxSize().graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX} },contentAlignment=Alignment.Center) {
+     Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode){detectTapGestures(onTap={if(markMode)saveMark(index,it.y/size.height)},onDoubleTap={zoom=if(zoom>1f)1f else 2.5f;pan=Offset.Zero})}.pointerInput(index){detectTransformGestures { _,delta,factor,_ -> if(factor!=1f || zoom>1f){zoom=(zoom*factor).coerceIn(1f,5f);pan=if(zoom==1f)Offset.Zero else pan+delta} }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX} },contentAlignment=Alignment.Center) {
+      Box(Modifier.fillMaxSize().graphicsLayer { scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y }) {
       if(pdf) { val bmp by produceState<Bitmap?>(null,book.path,index){value=withContext(Dispatchers.IO){pdfPage(book.path,index,1200).first}};if(bmp!=null) Image(bmp!!.asImageBitmap(),book.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) else CircularProgressIndicator() }
       else Text(chunks[index],Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),style=MaterialTheme.typography.bodyLarge)
+      Canvas(Modifier.fillMaxSize()){markers.filter{it.substringBefore(":")==index.toString()}.forEach{m->val y=(m.substringAfter(":").toFloatOrNull() ?: 0f)*size.height;drawLine(Color(0xFFFFC04D).copy(alpha=.65f),Offset(0f,y),Offset(size.width,y),8f)}}
+      }
      }
     }
-    if(vertical) VerticalPager(state,Modifier.weight(1f)){body(it)} else HorizontalPager(state,Modifier.weight(1f)){body(it)}
+    if(vertical) VerticalPager(state,Modifier.weight(1f),userScrollEnabled=zoom==1f && !markMode){body(it)} else HorizontalPager(state,Modifier.weight(1f),userScrollEnabled=zoom==1f && !markMode){body(it)}
     Text("${state.currentPage+1} / $total")
    }
   } }
