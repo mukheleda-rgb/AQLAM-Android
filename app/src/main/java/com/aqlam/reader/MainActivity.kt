@@ -503,7 +503,7 @@ class MainActivity : ComponentActivity() {
   val content by produceState<String?>(null,book.path) { if(!pdf) value=withContext(Dispatchers.IO){try { if(book.name.endsWith(".txt",true)) File(book.path).bufferedReader().use { it.readText().take(1000000) } else java.util.zip.ZipFile(book.path).use { zip -> zip.entries().asSequence().filter { !it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","xhtml","htm") }.take(100).joinToString("\\n\\n") { e -> zip.getInputStream(e).bufferedReader().use { r -> val buf=CharArray(50000);val n=r.read(buf);if(n>0) android.text.Html.fromHtml(String(buf,0,n),0).toString() else "" } }.take(1000000) } } catch(e:Exception){""}} }
   Scaffold { padding -> Column(Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
    Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=close){Text(if(arabic) "رجوع" else "Back")};Text(book.name,Modifier.weight(1f),maxLines=2)}
-   Row { TextButton(onClick={vertical=!vertical;prefs.edit().putBoolean("vertical",vertical).apply()}){Text(if(vertical) { if(arabic) "عمودي" else "Vertical" } else { if(arabic) "أفقي" else "Horizontal" })};TextButton(onClick={effect=(effect+1)%3;prefs.edit().putInt("effect",effect).apply()}){Text((if(arabic) "تأثير: " else "Effect: ")+ (if(arabic) listOf("بدون","تلاشي","تكبير") else listOf("None","Fade","Scale"))[effect])} }
+   Row { TextButton(onClick={vertical=!vertical;prefs.edit().putBoolean("vertical",vertical).apply()}){Text(if(vertical) { if(arabic) "عمودي" else "Vertical" } else { if(arabic) "أفقي" else "Horizontal" })};TextButton(onClick={effect=(effect+1)%4;prefs.edit().putInt("effect",effect).apply()}){Text((if(arabic) "تأثير: " else "Effect: ")+ (if(arabic) listOf("بدون","تلاشي","تكبير","ورق ثلاثي الأبعاد") else listOf("None","Fade","Scale","3D paper"))[effect])} }
    if(pdf && count==0) Text(if(arabic) "جارٍ فتح PDF أو تعذر فتحه" else "Opening PDF or unable to open")
    else if(!pdf && content==null) CircularProgressIndicator()
    else {
@@ -515,16 +515,35 @@ class MainActivity : ComponentActivity() {
     var pan by remember(state.currentPage){mutableStateOf(Offset.Zero)}
     var markers by remember(book.path){mutableStateOf(loadPaths(prefs.getString("marks:"+book.path,"[]") ?: "[]").toSet())}
     var markMode by remember { mutableStateOf(false) }
+    val readerScope=rememberCoroutineScope()
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var noteOpen by remember { mutableStateOf(false) }
+    var note by remember(state.currentPage){mutableStateOf(prefs.getString("note:"+book.path+":"+state.currentPage,"") ?: "")}
+    var markColor by remember { mutableIntStateOf(prefs.getInt("markColor",0).coerceIn(0,3)) }
+    val markColors=listOf(Color(0xFFFFC04D),Color(0xFF70D6B4),Color(0xFFFF8CB4),Color(0xFF70B9FF))
+    if(searchOpen)AlertDialog(onDismissRequest={searchOpen=false},title={Text(if(arabic)"بحث في الكتاب" else "Search book")},text={Column{
+     OutlinedTextField(query,{query=it},singleLine=true,label={Text(if(arabic)"كلمة البحث" else "Search term")})
+     val matches=remember(query,chunks){if(query.isBlank())emptyList() else chunks.indices.filter{chunks[it].contains(query,true)}}
+     LazyColumn(Modifier.heightIn(max=280.dp)){items(matches){i->TextButton(onClick={searchOpen=false;readerScope.launch{state.scrollToPage(i)}}){Text("${i+1}: "+chunks[i].take(100))}}}
+    }},confirmButton={TextButton(onClick={searchOpen=false}){Text(if(arabic)"إغلاق" else "Close")}})
+    if(noteOpen)AlertDialog(onDismissRequest={noteOpen=false},title={Text(if(arabic)"ملاحظة الصفحة" else "Page note")},text={OutlinedTextField(note,{note=it})},confirmButton={TextButton(onClick={prefs.edit().putString("note:"+book.path+":"+state.currentPage,note).apply();noteOpen=false}){Text(if(arabic)"حفظ" else "Save")}})
+    Row(verticalAlignment=Alignment.CenterVertically){
+     if(!pdf)TextButton(onClick={searchOpen=true}){Text(if(arabic)"بحث" else "Search")}
+     TextButton(onClick={noteOpen=true}){Text(if(arabic)"ملاحظة" else "Note")}
+     TextButton(onClick={readerSettings=true}){Text(if(arabic)"المظهر" else "Appearance")}
+     TextButton(onClick={markColor=(markColor+1)%4;prefs.edit().putInt("markColor",markColor).apply()}){Box(Modifier.size(22.dp).background(markColors[markColor],RoundedCornerShape(5.dp)))}
+    }
     fun saveMark(index:Int,y:Float){val key=index.toString()+":"+y.coerceIn(0f,1f);markers=markers+key;prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply();markMode=false}
     Row { TextButton(onClick={markMode=!markMode}){Text(if(arabic) "تحديد موضع" else "Mark position")};TextButton(onClick={markers=markers.filterNot{it.substringBefore(":")==state.currentPage.toString()}.toSet();prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply()}){Text(if(arabic) "مسح العلامة" else "Clear mark")} }
     if(markMode) Text(if(arabic) "المس السطر لتحديده" else "Tap the reading position")
     val body: @Composable (Int)->Unit = { index ->
      val offset=abs(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(0f,1f)
-     Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode){detectTapGestures(onTap={if(markMode)saveMark(index,it.y/size.height)},onDoubleTap={zoom=if(zoom>1f)1f else 2.5f;pan=Offset.Zero})}.pointerInput(index){awaitEachGesture { awaitFirstDown(requireUnconsumed=false);do { val event=awaitPointerEvent();val fingers=event.changes.count{it.pressed};if(fingers>=2 || zoom>1f){val factor=event.calculateZoom();val delta=event.calculatePan();zoom=(zoom*factor).coerceIn(1f,5f);pan=if(zoom==1f)Offset.Zero else pan+delta;event.changes.forEach{it.consume()}} } while(event.changes.any{it.pressed}) }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX} },contentAlignment=Alignment.Center) {
+     Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode){detectTapGestures(onTap={if(markMode)saveMark(index,it.y/size.height)},onDoubleTap={zoom=if(zoom>1f)1f else 2.5f;pan=Offset.Zero})}.pointerInput(index){awaitEachGesture { awaitFirstDown(requireUnconsumed=false);do { val event=awaitPointerEvent();val fingers=event.changes.count{it.pressed};if(fingers>=2 || zoom>1f){val factor=event.calculateZoom();val delta=event.calculatePan();zoom=(zoom*factor).coerceIn(1f,5f);pan=if(zoom==1f)Offset.Zero else pan+delta;event.changes.forEach{it.consume()}} } while(event.changes.any{it.pressed}) }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX};if(effect==3){cameraDistance=16f*density;rotationY=(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(-1f,1f)*-65f;alpha=1f-offset*.25f} },contentAlignment=Alignment.Center) {
       Box(Modifier.fillMaxSize().background(paperColor).graphicsLayer { scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y }) {
       if(pdf) { val bmp by produceState<Bitmap?>(null,book.path,index){value=withContext(Dispatchers.IO){pdfPage(book.path,index,1200).first}};if(bmp!=null) Image(bmp!!.asImageBitmap(),book.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) else CircularProgressIndicator() }
       else Text(chunks[index],Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),style=MaterialTheme.typography.bodyLarge,fontSize=fontSize.sp,lineHeight=(fontSize*spacing).sp,color=inkColor)
-      Canvas(Modifier.fillMaxSize()){markers.filter{it.substringBefore(":")==index.toString()}.forEach{m->val y=(m.substringAfter(":").toFloatOrNull() ?: 0f)*size.height;drawLine(Color(0xFFFFC04D).copy(alpha=.65f),Offset(0f,y),Offset(size.width,y),8f)}}
+      Canvas(Modifier.fillMaxSize()){markers.filter{it.substringBefore(":")==index.toString()}.forEach{m->val y=(m.substringAfter(":").toFloatOrNull() ?: 0f)*size.height;drawLine(markColors[markColor].copy(alpha=.65f),Offset(0f,y),Offset(size.width,y),8f)}}
       }
      }
     }
