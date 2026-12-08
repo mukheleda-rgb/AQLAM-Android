@@ -119,6 +119,10 @@ class MainActivity : ComponentActivity() {
    fun saveShelves(value:List<Shelf>) { shelves=value; prefs.edit().putString("shelves",JSONArray().apply { value.forEach { shelf -> put(JSONObject().put("id",shelf.id).put("name",shelf.name).put("paths",JSONArray(shelf.paths))) } }.toString()).apply() }
    var selected by remember { mutableStateOf<BookEntry?>(null) }
    var reader by remember { mutableStateOf<BookEntry?>(null) }
+   var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())?.toSet() ?: emptySet()) }
+   var recent by remember { mutableStateOf(loadPaths(prefs.getString("recent","[]") ?: "[]")) }
+   var favoriteShelf by remember { mutableStateOf(prefs.getString("favoriteShelf","") ?: "") }
+   LaunchedEffect(reader?.path) { reader?.let { book -> recent=(listOf(book.path)+recent.filterNot { it==book.path }).take(100);prefs.edit().putString("recent",JSONArray(recent).toString()).apply() } }
    var addToShelf by remember { mutableStateOf<BookEntry?>(null) }
    var editShelf by remember { mutableStateOf<Shelf?>(null) }
    var shelfName by remember { mutableStateOf("") }
@@ -198,6 +202,7 @@ class MainActivity : ComponentActivity() {
              }) { change,amount -> change.consume();drag+=amount.y } }.sizeIn(minWidth=56.dp,minHeight=56.dp).padding(16.dp),fontSize=26.sp)
              var options by remember { mutableStateOf(false) }
              Box { TextButton(onClick={options=true},modifier=Modifier.sizeIn(minWidth=56.dp,minHeight=56.dp)) { Text("⋮",fontSize=28.sp) }; DropdownMenu(options,{options=false}) {
+              DropdownMenuItem(text={Text(if(favoriteShelf==shelf.id) { if(arabic) "إلغاء الرف المفضل" else "Unpin shelf" } else { if(arabic) "تعيين رف مفضل" else "Favorite shelf" })},onClick={options=false;favoriteShelf=if(favoriteShelf==shelf.id) "" else shelf.id;prefs.edit().putString("favoriteShelf",favoriteShelf).apply()})
               DropdownMenuItem(text={Text(if(arabic) "إعادة تسمية" else "Rename")},onClick={options=false;shelfName=shelf.name;editShelf=shelf})
               DropdownMenuItem(text={Text(if(arabic) "حذف الرف" else "Delete shelf")},onClick={options=false;removeShelf=shelf})
              } }
@@ -236,7 +241,22 @@ class MainActivity : ComponentActivity() {
           TextButton(onClick={grid=!grid;prefs.edit().putBoolean("grid",grid).apply()}) { Text(if(grid) { if(arabic) "عرض قائمة" else "List view" } else { if(arabic) "عرض بطاقات" else "Grid view" }) }
 
          } }
-         if(page==0) { header() } else {
+         if(page==0) {
+          Text(if(arabic) "مكتبتك • ${books.size} كتاب" else "Your library • ${books.size} books",style=MaterialTheme.typography.titleLarge)
+          if(!allowed) Button(onClick={requestAccess()}){Text(if(arabic) "السماح بفحص الملفات" else "Allow file scanning")}
+          val byPath=remember(books){books.associateBy { it.path }}
+          val current=recent.firstOrNull()?.let { byPath[it] }
+          Text(if(arabic) "متابعة القراءة" else "Continue reading",style=MaterialTheme.typography.titleLarge)
+          if(current!=null) {
+           BookTile(current,false,opacity,Modifier.fillMaxWidth(),onLong={selected=current}){reader=current}
+           Text((if(arabic) "آخر صفحة: " else "Last page: ")+(getSharedPreferences("reading",MODE_PRIVATE).getInt(current.path,0)+1))
+          } else Text(if(arabic) "افتح كتاباً للبدء" else "Open a book to begin")
+          HomeRow(if(arabic) "آخر الكتب المقروءة" else "Recently read",recent.mapNotNull { byPath[it] },opacity,arabic,{reader=it},{selected=it})
+          HomeRow(if(arabic) "المفضلات" else "Favorites",books.filter { it.path in favorites },opacity,arabic,{reader=it},{selected=it})
+          val pinned=shelves.firstOrNull { it.id==favoriteShelf }
+          HomeRow((if(arabic) "الرف المفضل" else "Favorite shelf")+(pinned?.let { " • "+it.name } ?: ""),pinned?.paths?.mapNotNull { byPath[it] } ?: emptyList(),opacity,arabic,{reader=it},{selected=it})
+          OnlineBooks(arabic,opacity,library){scan()}
+         } else {
           if(grid) LazyVerticalGrid(columns=GridCells.Adaptive(120.dp),modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
            item(span={GridItemSpan(maxLineSpan)}) { header() }
            items(sorted,key={it.path}) { book -> BookTile(book,true,opacity,Modifier.fillMaxWidth(),onLong={selected=book}){reader=book} }
@@ -255,6 +275,7 @@ class MainActivity : ComponentActivity() {
     }
     selected?.let { book -> AlertDialog(onDismissRequest={selected=null},title={Text(book.name)},text={Column {
      TextButton(onClick={selected=null;reader=book}) { Text(if(arabic) "فتح الكتاب" else "Open book") }
+     TextButton(onClick={favorites=if(book.path in favorites) favorites-book.path else favorites+book.path;prefs.edit().putStringSet("favorites",favorites).apply();selected=null}) { Text(if(book.path in favorites) { if(arabic) "إزالة من المفضلة" else "Remove favorite" } else { if(arabic) "إضافة للمفضلة" else "Add favorite" }) }
      TextButton(onClick={selected=null;addToShelf=book}) { Text(if(arabic) "إضافة أو إزالة من رف" else "Manage shelves") }
      TextButton(onClick={selected=null;info=book}) { Text(if(arabic) "معلومات الملف" else "File information") }
     }},confirmButton={TextButton(onClick={selected=null}) { Text(if(arabic) "إغلاق" else "Close") }}) }
@@ -268,6 +289,70 @@ class MainActivity : ComponentActivity() {
     }
    }
   }
+ }
+ private fun loadPaths(raw:String):List<String> = try { val a=JSONArray(raw);List(a.length()){a.getString(it)} } catch(e:Exception){emptyList()}
+ @Composable private fun HomeRow(title:String,books:List<BookEntry>,opacity:Float,arabic:Boolean,open:(BookEntry)->Unit,options:(BookEntry)->Unit) {
+  Text(title,style=MaterialTheme.typography.titleLarge)
+  if(books.isEmpty()) Text(if(arabic) "لا توجد كتب هنا بعد" else "No books yet",style=MaterialTheme.typography.bodySmall)
+  else LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)) { items(books,key={it.path}) { book -> BookTile(book,true,opacity,Modifier.width(120.dp),onLong={options(book)}){open(book)} } }
+ }
+ private data class OnlineBook(val title:String,val author:String,val description:String,val url:String,val cover:String,val download:String,val date:String)
+ private fun getJson(url:String):JSONObject {
+  val connection=java.net.URL(url).openConnection() as java.net.HttpURLConnection
+  connection.connectTimeout=12000;connection.readTimeout=15000;connection.setRequestProperty("User-Agent","AQLAM Android/0.6")
+  return try { connection.inputStream.bufferedReader().use { JSONObject(it.readText()) } } finally { connection.disconnect() }
+ }
+ private fun onlineSearch(query:String,latest:Boolean):List<OnlineBook> {
+  val q=java.net.URLEncoder.encode(query,"UTF-8")
+  val data=getJson("https://www.googleapis.com/books/v1/volumes?q="+q+"&maxResults=12"+if(latest) "&orderBy=newest" else "")
+  val arr=data.optJSONArray("items") ?: JSONArray()
+  return List(arr.length()) { i -> val o=arr.getJSONObject(i);val v=o.optJSONObject("volumeInfo") ?: JSONObject();val authors=v.optJSONArray("authors");OnlineBook(v.optString("title"),authors?.optString(0) ?: "",android.text.Html.fromHtml(v.optString("description"),0).toString(),v.optString("infoLink").replace("http://","https://"),v.optJSONObject("imageLinks")?.optString("thumbnail")?.replace("http://","https://") ?: "","",v.optString("publishedDate")) }
+ }
+ private fun freeBooks(query:String):List<OnlineBook> {
+  val data=getJson("https://gutendex.com/books/?search="+java.net.URLEncoder.encode(query,"UTF-8"))
+  val arr=data.optJSONArray("results") ?: JSONArray()
+  return List(minOf(arr.length(),12)) { i -> val o=arr.getJSONObject(i);val f=o.optJSONObject("formats") ?: JSONObject();OnlineBook(o.optString("title"),o.optJSONArray("authors")?.optJSONObject(0)?.optString("name") ?: "",o.optJSONArray("summaries")?.optString(0) ?: "", "https://www.gutenberg.org/ebooks/"+o.optInt("id"),f.optString("image/jpeg"),if(o.optBoolean("copyright",true)) "" else f.optString("application/epub+zip"),"") }
+ }
+ @Composable private fun OnlineBooks(arabic:Boolean,opacity:Float,library:File,onDownloaded:()->Unit) {
+  var query by remember { mutableStateOf(if(arabic) "علوم" else "science") }
+  var submitted by remember { mutableStateOf(query) }
+  var mode by remember { mutableIntStateOf(0) }
+  var revision by remember { mutableIntStateOf(0) }
+  var loading by remember { mutableStateOf(false) }
+  var error by remember { mutableStateOf(false) }
+  var results by remember { mutableStateOf(emptyList<OnlineBook>()) }
+  var selected by remember { mutableStateOf<OnlineBook?>(null) }
+  var downloading by remember { mutableStateOf(false) }
+  var status by remember { mutableStateOf("") }
+  val scope=rememberCoroutineScope()
+  LaunchedEffect(submitted,mode,revision) {
+   loading=true;error=false;results=emptyList()
+   try { results=withContext(Dispatchers.IO){if(mode==1) freeBooks(submitted) else onlineSearch(submitted,mode==2)} }
+   catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){error=true} finally {loading=false}
+  }
+  Text(if(arabic) "اكتشف كتباً من الإنترنت" else "Discover books online",style=MaterialTheme.typography.titleLarge)
+  OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text(if(arabic) "المجال أو اسم الكتاب" else "Topic or title")})
+  Button(onClick={submitted=query.trim().ifEmpty{"science"};revision++}){Text(if(arabic) "بحث" else "Search")}
+  Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) { (if(arabic) listOf("اقتراحات","مجانية","الأحدث") else listOf("Suggested","Free","Latest")).forEachIndexed { i,label -> FilterChip(selected=mode==i,onClick={mode=i},label={Text(label)}) } }
+  if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+  if(error) TextButton(onClick={revision++}){Text(if(arabic) "تعذر الاتصال • إعادة المحاولة" else "Connection failed • Retry")}
+  if(!loading && !error && results.isEmpty()) Text(if(arabic) "لا توجد نتائج" else "No results")
+  LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)) { items(results) { book ->
+   Card(onClick={selected=book;status=""},modifier=Modifier.width(155.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=opacity))) {
+    Column(Modifier.padding(8.dp)) {
+     val cover by produceState<Bitmap?>(null,book.cover) { if(book.cover.startsWith("https://")) value=withContext(Dispatchers.IO){try { val c=java.net.URL(book.cover).openConnection();c.connectTimeout=8000;c.readTimeout=8000;c.getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) } } catch(e:Exception){null}} }
+     Box(Modifier.fillMaxWidth().height(150.dp).background(MaterialTheme.colorScheme.primaryContainer),contentAlignment=Alignment.Center){if(cover!=null) Image(cover!!.asImageBitmap(),book.title,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) else Text("BOOK")}
+     Text(book.title,maxLines=2);Text(book.author,maxLines=1,style=MaterialTheme.typography.bodySmall);Text(book.date,style=MaterialTheme.typography.bodySmall);Text(book.description,maxLines=3,style=MaterialTheme.typography.bodySmall)
+    }
+   }
+  } }
+  selected?.let { book -> AlertDialog(onDismissRequest={if(!downloading)selected=null},title={Text(book.title)},text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){Text(book.author);Text(book.date);Text(book.description.ifBlank { if(arabic) "لا يتوفر وصف من المصدر" else "No description available" });Text(status);if(downloading) LinearProgressIndicator()}},confirmButton={Column {
+   if(book.download.startsWith("https://")) TextButton(enabled=!downloading,onClick={downloading=true;scope.launch {
+    val ok=withContext(Dispatchers.IO){ val temp=File(library,UUID.randomUUID().toString()+".part");try { val c=java.net.URL(book.download).openConnection();c.connectTimeout=15000;c.readTimeout=30000;c.getInputStream().use { input -> temp.outputStream().use { input.copyTo(it) } };val name=book.title.replace(Regex("[^\\p{L}\\p{N} ._-]"),"_").take(100).ifBlank{"book"};val target=File(library,name+".epub");if(target.exists()) false else temp.renameTo(target) } catch(e:Exception){false} finally {temp.delete()} }
+    downloading=false;status=if(ok){onDownloaded();if(arabic) "تم التحميل" else "Downloaded"}else if(arabic) "تعذر التحميل أو الملف موجود" else "Download failed or already exists"
+   }}){Text(if(arabic) "تحميل EPUB" else "Download EPUB")}
+   TextButton(onClick={try { if(book.url.startsWith("https://")) startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(book.url))) } catch(e:Exception){} }){Text(if(arabic) "المصدر" else "Source")}
+  }},dismissButton={TextButton(enabled=!downloading,onClick={selected=null}){Text(if(arabic) "إغلاق" else "Close")}}) }
  }
  private data class BookEntry(val path:String,val name:String,val size:Long,val modified:Long)
  private data class Shelf(val id:String,val name:String,val paths:List<String>)
