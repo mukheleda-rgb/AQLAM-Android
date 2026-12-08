@@ -344,7 +344,7 @@ class MainActivity : ComponentActivity() {
       SortChoice(arabic,order){order=it}
       val candidates=orderBooks(books.filter{it.name.contains(search,true)},order,false)
       TextButton(onClick={chosen=chosen+candidates.map{it.path}}){Text(if(arabic)"تحديد الكل" else "Select all")}
-      LazyColumn(Modifier.heightIn(max=320.dp)){items(candidates,key={it.path}){book->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(book.path in chosen,{chosen=if(it)chosen+book.path else chosen-book.path});Text(book.name,Modifier.weight(1f),maxLines=2)}}}
+      LazyColumn(Modifier.heightIn(max=320.dp)){items(candidates,key={it.path}){book->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(book.path in chosen,{chosen=if(it)chosen+book.path else chosen-book.path});Text(book.name,Modifier.weight(1f),maxLines=2);TextButton(onClick={readerSettings=true}){Text(if(arabic)"المظهر" else "Appearance")}}}}
      }},confirmButton={TextButton(onClick={saveShelves(shelves.map{if(it.id==shelf.id)it.copy(paths=chosen.toList()) else it});pickerShelf=null}){Text(if(arabic)"حفظ" else "Save")}},dismissButton={TextButton(onClick={pickerShelf=null}){Text(if(arabic)"إلغاء" else "Cancel")}})
     }
     if(bulkShelf) AlertDialog(onDismissRequest={bulkShelf=false},title={Text(if(arabic)"اختيار الرف" else "Choose shelf")},text={Column(Modifier.verticalScroll(rememberScrollState())){if(shelves.isEmpty())Text(if(arabic)"أنشئ رفاً أولاً" else "Create a shelf first");shelves.forEach{shelf->TextButton(onClick={saveShelves(shelves.map{if(it.id==shelf.id)it.copy(paths=(it.paths+selection).distinct()) else if(moveShelf)it.copy(paths=it.paths.filterNot{p->p in selection}) else it});selection=emptySet();bulkShelf=false}){Text(shelf.name)}}}},confirmButton={TextButton(onClick={bulkShelf=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
@@ -481,6 +481,24 @@ class MainActivity : ComponentActivity() {
   val pdf=book.name.endsWith(".pdf",true)
   var vertical by remember { mutableStateOf(prefs.getBoolean("vertical",false)) }
   var effect by remember { mutableIntStateOf(prefs.getInt("effect",1)) }
+  var fontSize by remember { mutableFloatStateOf(prefs.getFloat("readerFont",18f)) }
+  var spacing by remember { mutableFloatStateOf(prefs.getFloat("readerSpacing",1.5f)) }
+  var margin by remember { mutableFloatStateOf(prefs.getFloat("readerMargin",12f)) }
+  var paper by remember { mutableIntStateOf(prefs.getInt("readerPaper",0)) }
+  var readerSettings by remember { mutableStateOf(false) }
+  val paperColor=when(paper){1->Color(0xFFF5E8CD);2->Color(0xFF16191D);3->Color(0xFFDFE9D9);else->MaterialTheme.colorScheme.surface}
+  val inkColor=when(paper){1,3->Color(0xFF302C24);2->Color(0xFFD5D0C4);else->MaterialTheme.colorScheme.onSurface}
+  if(readerSettings) AlertDialog(onDismissRequest={readerSettings=false},title={Text(if(arabic)"إعدادات القراءة" else "Reading settings")},text={Column(Modifier.verticalScroll(rememberScrollState())){
+   Text((if(arabic)"حجم الخط: " else "Font size: ")+fontSize.toInt())
+   Slider(fontSize,{fontSize=it;prefs.edit().putFloat("readerFont",it).apply()},valueRange=12f..36f)
+   Text((if(arabic)"تباعد الأسطر: " else "Line spacing: ")+((spacing*10).toInt()/10f))
+   Slider(spacing,{spacing=it;prefs.edit().putFloat("readerSpacing",it).apply()},valueRange=1.1f..2.2f)
+   Text((if(arabic)"الهوامش: " else "Margins: ")+margin.toInt())
+   Slider(margin,{margin=it;prefs.edit().putFloat("readerMargin",it).apply()},valueRange=4f..32f)
+   Text(if(arabic)"لون الورق" else "Paper color")
+   (if(arabic)listOf("حسب الثيم","ورقي دافئ","ليلي","أخضر هادئ")else listOf("Theme","Sepia","Night","Soft green")).forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(paper==i,{paper=i;prefs.edit().putInt("readerPaper",i).apply()});Text(label)}}
+   if(pdf)Text(if(arabic)"حجم الخط والتباعد والهوامش للكتب النصية فقط" else "Font size, spacing and margins apply to text books only")
+  }},confirmButton={TextButton(onClick={readerSettings=false}){Text(if(arabic)"تم" else "Done")}})
   val count by produceState(0,book.path) { if(pdf) value=withContext(Dispatchers.IO){pdfPage(book.path,0,32).second} }
   val content by produceState<String?>(null,book.path) { if(!pdf) value=withContext(Dispatchers.IO){try { if(book.name.endsWith(".txt",true)) File(book.path).bufferedReader().use { it.readText().take(1000000) } else java.util.zip.ZipFile(book.path).use { zip -> zip.entries().asSequence().filter { !it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","xhtml","htm") }.take(100).joinToString("\\n\\n") { e -> zip.getInputStream(e).bufferedReader().use { r -> val buf=CharArray(50000);val n=r.read(buf);if(n>0) android.text.Html.fromHtml(String(buf,0,n),0).toString() else "" } }.take(1000000) } } catch(e:Exception){""}} }
   Scaffold { padding -> Column(Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
@@ -503,9 +521,9 @@ class MainActivity : ComponentActivity() {
     val body: @Composable (Int)->Unit = { index ->
      val offset=abs(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(0f,1f)
      Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode){detectTapGestures(onTap={if(markMode)saveMark(index,it.y/size.height)},onDoubleTap={zoom=if(zoom>1f)1f else 2.5f;pan=Offset.Zero})}.pointerInput(index){awaitEachGesture { awaitFirstDown(requireUnconsumed=false);do { val event=awaitPointerEvent();val fingers=event.changes.count{it.pressed};if(fingers>=2 || zoom>1f){val factor=event.calculateZoom();val delta=event.calculatePan();zoom=(zoom*factor).coerceIn(1f,5f);pan=if(zoom==1f)Offset.Zero else pan+delta;event.changes.forEach{it.consume()}} } while(event.changes.any{it.pressed}) }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX} },contentAlignment=Alignment.Center) {
-      Box(Modifier.fillMaxSize().graphicsLayer { scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y }) {
+      Box(Modifier.fillMaxSize().background(paperColor).graphicsLayer { scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y }) {
       if(pdf) { val bmp by produceState<Bitmap?>(null,book.path,index){value=withContext(Dispatchers.IO){pdfPage(book.path,index,1200).first}};if(bmp!=null) Image(bmp!!.asImageBitmap(),book.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) else CircularProgressIndicator() }
-      else Text(chunks[index],Modifier.fillMaxSize().then(if(vertical) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(12.dp),style=MaterialTheme.typography.bodyLarge)
+      else Text(chunks[index],Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),style=MaterialTheme.typography.bodyLarge,fontSize=fontSize.sp,lineHeight=(fontSize*spacing).sp,color=inkColor)
       Canvas(Modifier.fillMaxSize()){markers.filter{it.substringBefore(":")==index.toString()}.forEach{m->val y=(m.substringAfter(":").toFloatOrNull() ?: 0f)*size.height;drawLine(Color(0xFFFFC04D).copy(alpha=.65f),Offset(0f,y),Offset(size.width,y),8f)}}
       }
      }
