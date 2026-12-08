@@ -333,6 +333,7 @@ class MainActivity : ComponentActivity() {
 
          } }
          if(page==0) {
+          ReadingStats(arabic)
           OutlinedButton(onClick={scope.launch{pager.animateScrollToPage(4)}},modifier=Modifier.fillMaxWidth()){Text(if(arabic)"اكتشاف الكتب والبحث عبر الإنترنت" else "Discover and search online")}
           HorizontalDivider()
           Text(if(arabic) "مكتبتك • ${books.size} كتاب" else "Your library • ${books.size} books",style=MaterialTheme.typography.titleLarge)
@@ -526,6 +527,16 @@ class MainActivity : ComponentActivity() {
  } catch(e:Exception){null to 0}
  private fun epubCover(path:String):Bitmap? = try { java.util.zip.ZipFile(path).use { zip -> val entry=zip.entries().asSequence().firstOrNull { !it.isDirectory && it.name.contains("cover",true) && it.name.substringAfterLast('.').lowercase() in setOf("jpg","jpeg","png","webp") && it.size in 1..10000000 }; if(entry==null) null else zip.getInputStream(entry).use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize=4 }) } } } catch(e:Exception){null}
  @Composable private fun ReaderScreen(book:BookEntry,arabic:Boolean,close:()->Unit) {
+  val stats=getSharedPreferences("reading_stats",MODE_PRIVATE)
+  LaunchedEffect(book.path){
+   while(true){
+    kotlinx.coroutines.delay(60000)
+    if(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){
+     val day=java.time.LocalDate.now().toString()
+     stats.edit().putInt(day,stats.getInt(day,0)+1).apply()
+    }
+   }
+  }
   val prefs=getSharedPreferences("reading",MODE_PRIVATE)
   var page by remember(book.path){mutableIntStateOf(prefs.getInt(book.path,0).coerceAtLeast(0))}
   val pdf=book.name.endsWith(".pdf",true)
@@ -638,6 +649,25 @@ class MainActivity : ComponentActivity() {
     }
    }
   } }
+ }
+ @Composable private fun ReadingStats(arabic:Boolean){
+  val stats=getSharedPreferences("reading_stats",MODE_PRIVATE)
+  val today=java.time.LocalDate.now().toString()
+  var goal by remember{mutableIntStateOf(stats.getInt("goal",30).coerceIn(5,120))}
+  val daily=stats.getInt(today,0)
+  val month=stats.all.entries.filter{it.key.startsWith(today.take(7))}.sumOf{it.value as? Int ?: 0}
+  val year=stats.all.entries.filter{it.key.startsWith(today.take(4))}.sumOf{it.value as? Int ?: 0}
+  Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+   Text(if(arabic)"إحصائيات القراءة" else "Reading statistics",style=MaterialTheme.typography.titleLarge)
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+    Column{Text(if(arabic)"اليوم" else "Today");Text(daily.toString()+" min")}
+    Column{Text(if(arabic)"الشهر" else "Month");Text(month.toString()+" min")}
+    Column{Text(if(arabic)"السنة" else "Year");Text(year.toString()+" min")}
+   }
+   Text((if(arabic)"الهدف اليومي بالدقائق: " else "Daily goal in minutes: ")+goal)
+   LinearProgressIndicator(progress={ (daily.toFloat()/goal).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
+   Slider(goal.toFloat(),{goal=it.toInt();stats.edit().putInt("goal",goal).apply()},valueRange=5f..120f,steps=22)
+  }}
  }
  private fun readSample(book:BookEntry):String=try{
   val ext=book.name.substringAfterLast('.').lowercase()
