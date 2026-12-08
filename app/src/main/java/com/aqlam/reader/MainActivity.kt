@@ -650,6 +650,23 @@ class MainActivity : ComponentActivity() {
    }
   } }
  }
+ @Composable private fun ReadingReminderSettings(arabic:Boolean){
+  val prefs=getSharedPreferences("reading_stats",MODE_PRIVATE)
+  var enabled by remember{mutableStateOf(prefs.getBoolean("reminder",false))}
+  var hour by remember{mutableIntStateOf(prefs.getInt("reminderHour",20))}
+  var minute by remember{mutableIntStateOf(prefs.getInt("reminderMinute",0))}
+  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+   enabled=granted;prefs.edit().putBoolean("reminder",granted).apply();ReadingReminder.schedule(this@MainActivity)
+  }
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+   Text(if(arabic)"تذكير يومي بالقراءة" else "Daily reading reminder")
+   Switch(enabled,{on->
+    if(on && Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    else{enabled=on;prefs.edit().putBoolean("reminder",on).apply();ReadingReminder.schedule(this@MainActivity)}
+   })
+  }
+  if(enabled)OutlinedButton(onClick={android.app.TimePickerDialog(this@MainActivity,{_,h,m->hour=h;minute=m;prefs.edit().putInt("reminderHour",h).putInt("reminderMinute",m).apply();ReadingReminder.schedule(this@MainActivity)},hour,minute,true).show()}){Text((if(arabic)"موعد التذكير: " else "Reminder time: ")+String.format(java.util.Locale.ROOT,"%02d:%02d",hour,minute))}
+ }
  @Composable private fun ReadingStats(arabic:Boolean){
   val stats=getSharedPreferences("reading_stats",MODE_PRIVATE)
   val today=java.time.LocalDate.now().toString()
@@ -667,6 +684,8 @@ class MainActivity : ComponentActivity() {
    Text((if(arabic)"الهدف اليومي بالدقائق: " else "Daily goal in minutes: ")+goal)
    LinearProgressIndicator(progress={ (daily.toFloat()/goal).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
    Slider(goal.toFloat(),{goal=it.toInt();stats.edit().putInt("goal",goal).apply();ReadingWidget.refresh(this@MainActivity)},valueRange=5f..120f,steps=22)
+   ReadingReminderSettings(arabic)
+
   }}
  }
  private fun readSample(book:BookEntry):String=try{
