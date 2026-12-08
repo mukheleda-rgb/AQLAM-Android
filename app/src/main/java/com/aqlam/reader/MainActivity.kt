@@ -1,6 +1,14 @@
 package com.aqlam.reader
 
 import android.os.Bundle
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -26,6 +34,7 @@ class MainActivity : ComponentActivity() {
   super.onCreate(savedInstanceState)
   enableEdgeToEdge()
   val prefs = getSharedPreferences("mira", MODE_PRIVATE)
+  val library = File(filesDir, "books").apply { mkdirs() }
   setContent {
    var arabic by remember { mutableStateOf(prefs.getBoolean("arabic", true)) }
    var dark by remember { mutableStateOf(prefs.getBoolean("dark", true)) }
@@ -36,6 +45,29 @@ class MainActivity : ComponentActivity() {
    val tabs = if(arabic) listOf("الرئيسية","المكتبة","الإعدادات") else listOf("Home","Library","Settings")
    val pager = rememberPagerState { 3 }
    val scope = rememberCoroutineScope()
+   var books by remember { mutableStateOf(library.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }?.sortedBy { it.name } ?: emptyList()) }
+   var busy by remember { mutableStateOf(false) }
+   var imported by remember { mutableIntStateOf(0) }
+   var failed by remember { mutableIntStateOf(0) }
+   var showResult by remember { mutableStateOf(false) }
+   val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    if (uris.isNotEmpty() && !busy) {
+     busy = true
+     showResult = false
+     scope.launch {
+      try {
+       val count = withContext(Dispatchers.IO) {
+        uris.count { uri -> importBook(uri, library) }
+       }
+       imported = count
+       failed = uris.size - count
+       books = withContext(Dispatchers.IO) { library.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }?.sortedBy { it.name } ?: emptyList() }
+       showResult = true
+       pager.animateScrollToPage(1)
+      } finally { busy = false }
+     }
+    }
+   }
    MaterialTheme(colorScheme = if(dark) darkColorScheme(primary=colors[theme]) else lightColorScheme(primary=colors[theme])) {
     CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
     Scaffold { padding ->
@@ -64,8 +96,24 @@ class MainActivity : ComponentActivity() {
         } else {
          Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=opacity)),modifier=Modifier.fillMaxWidth()) {
           Column(Modifier.padding(24.dp)) {
-           Text(if(page==0) { if(arabic) "مرحباً بك في أقلام" else "Welcome to AQLAM" } else { if(arabic) "مكتبتك فارغة" else "Your library is empty" },style=MaterialTheme.typography.headlineSmall)
-           Text(if(arabic) "الكتب: 0" else "Books: 0")
+           Text(if(page==0) { if(arabic) "مرحباً بك في أقلام" else "Welcome to AQLAM" } else { if(arabic) "مكتبة أقلام" else "AQLAM Library" },style=MaterialTheme.typography.headlineSmall)
+           Text(if(arabic) "الكتب: ${books.size}" else "Books: ${books.size}")
+          }
+         }
+         Button(enabled=!busy,onClick={picker.launch(arrayOf("application/pdf","application/epub+zip","text/plain","application/octet-stream","application/zip"))},modifier=Modifier.fillMaxWidth()) {
+          Text(if(arabic) "استيراد الكتب" else "Import books")
+         }
+         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+         if(showResult) Text(if(arabic) "تم الاستيراد: $imported، تعذر: $failed" else "Imported: $imported, failed: $failed")
+         if(page==1) {
+          if(books.isEmpty()) Text(if(arabic) "مكتبتك فارغة" else "Your library is empty")
+          books.forEach { book ->
+           Card(modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=opacity))) {
+            Column(Modifier.padding(16.dp)) {
+             Text(book.name,style=MaterialTheme.typography.titleMedium)
+             Text(book.extension.uppercase() + " • " + (book.length()/1024) + " KB")
+            }
+           }
           }
          }
         }
@@ -79,5 +127,22 @@ class MainActivity : ComponentActivity() {
     }
    }
   }
+ }
+ private fun importBook(uri: Uri, library: File): Boolean {
+  var temp: File? = null
+  return try {
+   val raw = contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: return false
+   val name = raw.substringAfterLast('/').substringAfterLast('\\').filter { it.code >= 32 }.takeLast(180)
+   val ext = name.substringAfterLast('.', "").lowercase()
+   if(ext !in setOf("pdf","epub","txt")) return false
+   var target = File(library,name)
+   var index = 1
+   while(target.exists()) { target = File(library, name.substringBeforeLast('.') + " (" + index++ + ")." + ext) }
+   val pending = File(library, UUID.randomUUID().toString() + ".part")
+   temp = pending
+   val input = contentResolver.openInputStream(uri) ?: return false
+   input.use { source -> pending.outputStream().use { source.copyTo(it) } }
+   pending.renameTo(target)
+  } catch(e: Exception) { false } finally { temp?.delete() }
  }
 }
