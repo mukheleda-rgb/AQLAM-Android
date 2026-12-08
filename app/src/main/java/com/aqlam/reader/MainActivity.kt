@@ -164,6 +164,10 @@ class MainActivity : ComponentActivity() {
    var shelfName by remember { mutableStateOf("") }
    var info by remember { mutableStateOf<BookEntry?>(null) }
    var removeShelf by remember { mutableStateOf<Shelf?>(null) }
+   var titleStyle by remember{mutableIntStateOf(prefs.getInt("titleStyle",0).coerceIn(0,4))}
+   var fontChoice by remember{mutableIntStateOf(prefs.getInt("fontChoice",0).coerceIn(0,3))}
+   var cropY by remember{mutableFloatStateOf(prefs.getFloat("cropY",.5f))}
+   var cropHeight by remember{mutableFloatStateOf(prefs.getFloat("cropHeight",1f))}
    var effects by remember { mutableStateOf(prefs.getBoolean("effects",true)) }
    var unified by remember { mutableStateOf(prefs.getBoolean("unified",false)) }
    var coverSize by remember { mutableFloatStateOf(prefs.getFloat("coverSize",120f)) }
@@ -197,7 +201,7 @@ class MainActivity : ComponentActivity() {
     }
     (if(descending) list.asReversed() else list).filter { it.name.substringAfterLast(".").lowercase().let { ext -> if(ext=="htm") "html" else ext } in formats && it.name.contains(libraryQuery,true) && (!duplicatesOnly || it.path in duplicatePaths) && (contentMatches?.contains(it.path) != false) }
    }
-   MaterialTheme(colorScheme = if(dark) darkColorScheme(primary=colors[theme]) else lightColorScheme(primary=colors[theme])) {
+   MaterialTheme(colorScheme = if(dark) darkColorScheme(primary=colors[theme]) else lightColorScheme(primary=colors[theme]),typography=appTypography(fontChoice)) {
     CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
     var previousTabs by remember { mutableStateOf(emptyList<Int>()) }
     var lastTab by remember { mutableIntStateOf(pager.currentPage) }
@@ -216,8 +220,8 @@ class MainActivity : ComponentActivity() {
       Box(contentAlignment=Alignment.Center) {
        val ink=MaterialTheme.colorScheme.primary
        Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,color=ink.copy(alpha=.2f),modifier=Modifier.graphicsLayer{translationY=if(effects) 3f+phase*3f else 0f})
-       Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,color=ink)
-       if(effects) Canvas(Modifier.width(180.dp).height(48.dp)){val y=size.height*.92f;drawLine(ink.copy(alpha=.8f),Offset(size.width*(.5f-.45f*phase),y),Offset(size.width*(.5f+.45f*phase),y),2f)}
+       Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,color=ink,modifier=Modifier.graphicsLayer{if(effects){when(titleStyle){1->alpha=.55f+.45f*phase;2->{scaleX=1f+.08f*phase;scaleY=scaleX};3->translationY=4f*kotlin.math.sin(phase*6.28f);4->rotationZ=(phase-.5f)*5f}}})
+       if(effects && titleStyle==0) Canvas(Modifier.width(180.dp).height(48.dp)){val y=size.height*.92f;drawLine(ink.copy(alpha=.8f),Offset(size.width*(.5f-.45f*phase),y),Offset(size.width*(.5f+.45f*phase),y),2f)}
       }
       Text("by MOKHALAD", fontSize=12.sp)
       if(!wide) TabRow(selectedTabIndex=pager.currentPage) {
@@ -226,7 +230,7 @@ class MainActivity : ComponentActivity() {
       HorizontalPager(state=pager,modifier=Modifier.weight(1f)) { page ->
        Box(Modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
        val bg by produceState<Bitmap?>(null,page,bgRevision,panoramic,unified) { value=withContext(Dispatchers.IO) { try { android.graphics.BitmapFactory.decodeFile(File(filesDir,"bg"+if(panoramic) 6 else if(unified) 7 else page).path,android.graphics.BitmapFactory.Options().apply { inSampleSize=2 }) } catch(e:Exception){null} } }
-       bg?.let { bitmap -> if(panoramic) { val slice=remember(bitmap,page) { val w=(bitmap.width/5).coerceAtLeast(1);Bitmap.createBitmap(bitmap,(page*w).coerceAtMost(bitmap.width-w),0,w,bitmap.height) };Image(slice.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop) } else Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop);Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=dim))) }
+       bg?.let { bitmap -> if(panoramic) { val slice=remember(bitmap,page,cropY,cropHeight) { val w=(bitmap.width/5).coerceAtLeast(1);val h=(bitmap.height*cropHeight).toInt().coerceIn(1,bitmap.height);val y=((bitmap.height-h)*cropY).toInt().coerceIn(0,bitmap.height-h);Bitmap.createBitmap(bitmap,(page*w).coerceAtMost(bitmap.width-w),y,w,h) };Image(slice.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop) } else Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop);Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=dim))) }
        Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().fillMaxHeight().then(if(page==1 || page==2) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(page==4) { OnlineBooks(arabic,opacity,library){scan()} } else if(page==3) {
          Text(if(arabic) "تخصيص MIRA" else "MIRA customization",style=MaterialTheme.typography.headlineSmall)
@@ -243,6 +247,17 @@ class MainActivity : ComponentActivity() {
          Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic) "خلفية بانورامية" else "Panoramic background",Modifier.weight(1f));Switch(panoramic,{panoramic=it;if(it)unified=false;prefs.edit().putBoolean("panoramic",it).putBoolean("unified",unified).apply()})}
          TextButton(onClick={bgTarget=6;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "اختيار الصورة البانورامية" else "Choose panoramic image")}
          tabs.forEachIndexed { i,label -> Row(verticalAlignment=Alignment.CenterVertically) { Text(label,Modifier.weight(1f));TextButton(onClick={bgTarget=i;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "صورة" else "Image")};TextButton(onClick={File(filesDir,"bg"+i).delete();bgRevision++}){Text(if(arabic) "إزالة" else "Remove")} } }
+         Text(if(arabic)"خط التطبيق" else "App font")
+         (if(arabic)listOf("النظام","نسخي","بسيط","أحادي")else listOf("System","Serif","Sans","Monospace")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==i,{fontChoice=i;prefs.edit().putInt("fontChoice",i).apply()});Text(n)}}
+         Text(if(arabic)"تأثير العنوان" else "Title effect")
+         (if(arabic)listOf("خط متحرك","تلاشي","نبض","موجة","ميلان")else listOf("Underline","Fade","Pulse","Wave","Tilt")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(titleStyle==i,{titleStyle=i;prefs.edit().putInt("titleStyle",i).apply()});Text(n)}}
+         if(panoramic){
+          Text(if(arabic)"قص الصورة البانورامية" else "Panorama crop")
+          val preview by produceState<Bitmap?>(null,bgRevision){value=withContext(Dispatchers.IO){android.graphics.BitmapFactory.decodeFile(File(filesDir,"bg6").path,android.graphics.BitmapFactory.Options().apply{inSampleSize=4})}}
+          preview?.let{bmp->val cropped=remember(bmp,cropHeight,cropY){val h=(bmp.height*cropHeight).toInt().coerceIn(1,bmp.height);Bitmap.createBitmap(bmp,0,((bmp.height-h)*cropY).toInt(),bmp.width,h)};Image(cropped.asImageBitmap(),null,Modifier.fillMaxWidth().height(100.dp),contentScale=ContentScale.Fit)}
+          Text(if(arabic)"ارتفاع القص" else "Crop height");Slider(cropHeight,{cropHeight=it;prefs.edit().putFloat("cropHeight",it).apply()},valueRange=.15f..1f)
+          Text(if(arabic)"موضع القص" else "Crop position");Slider(cropY,{cropY=it;prefs.edit().putFloat("cropY",it).apply()})
+         }
          Text(if(arabic) "تعتيم الخلفية" else "Background dim")
          Slider(dim,{dim=it;prefs.edit().putFloat("bgDim",it).apply()})
          Text(if(arabic) "تمويه الخلفية" else "Background blur")
@@ -547,6 +562,8 @@ class MainActivity : ComponentActivity() {
   var margin by remember { mutableFloatStateOf(prefs.getFloat("readerMargin",12f)) }
   var paper by remember { mutableIntStateOf(prefs.getInt("readerPaper",0)) }
   var readerSettings by remember { mutableStateOf(false) }
+  var dual by remember{mutableStateOf(prefs.getBoolean("dual",true))}
+  var readerFamily by remember{mutableIntStateOf(prefs.getInt("readerFamily",0).coerceIn(0,3))}
   val paperColor=when(paper){1->Color(0xFFF5E8CD);2->Color(0xFF16191D);3->Color(0xFFDFE9D9);else->MaterialTheme.colorScheme.surface}
   val inkColor=when(paper){1,3->Color(0xFF302C24);2->Color(0xFFD5D0C4);else->MaterialTheme.colorScheme.onSurface}
   if(readerSettings) AlertDialog(onDismissRequest={readerSettings=false},title={Text(if(arabic)"إعدادات القراءة" else "Reading settings")},text={Column(Modifier.verticalScroll(rememberScrollState())){
@@ -556,6 +573,8 @@ class MainActivity : ComponentActivity() {
    Slider(spacing,{spacing=it;prefs.edit().putFloat("readerSpacing",it).apply()},valueRange=1.1f..2.2f)
    Text((if(arabic)"الهوامش: " else "Margins: ")+margin.toInt())
    Slider(margin,{margin=it;prefs.edit().putFloat("readerMargin",it).apply()},valueRange=4f..32f)
+   Row(verticalAlignment=Alignment.CenterVertically){Switch(dual,{dual=it;prefs.edit().putBoolean("dual",it).apply()});Text(if(arabic)"صفحتان للشاشات الكبيرة" else "Two pages on large screens")}
+   (if(arabic)listOf("خط النظام","نسخي","بسيط","أحادي")else listOf("System","Serif","Sans","Monospace")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(readerFamily==i,{readerFamily=i;prefs.edit().putInt("readerFamily",i).apply()});Text(n)}}
    Text(if(arabic)"لون الورق" else "Paper color")
    (if(arabic)listOf("حسب الثيم","ورقي دافئ","ليلي","أخضر هادئ")else listOf("Theme","Sepia","Night","Soft green")).forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(paper==i,{paper=i;prefs.edit().putInt("readerPaper",i).apply()});Text(label)}}
    if(pdf)Text(if(arabic)"حجم الخط والتباعد والهوامش للكتب النصية فقط" else "Font size, spacing and margins apply to text books only")
@@ -600,15 +619,20 @@ class MainActivity : ComponentActivity() {
     if(markMode) Text(if(arabic) "المس السطر لتحديده" else "Tap the reading position")
     val body: @Composable (Int)->Unit = { index ->
      val offset=abs(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(0f,1f)
-     Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode){detectTapGestures(onTap={if(markMode)saveMark(index,it.y/size.height)},onDoubleTap={zoom=if(zoom>1f)1f else 2.5f;pan=Offset.Zero})}.pointerInput(index){awaitEachGesture { awaitFirstDown(requireUnconsumed=false);do { val event=awaitPointerEvent();val fingers=event.changes.count{it.pressed};if(fingers>=2 || zoom>1f){val factor=event.calculateZoom();val delta=event.calculatePan();zoom=(zoom*factor).coerceIn(1f,5f);pan=if(zoom==1f)Offset.Zero else pan+delta;event.changes.forEach{it.consume()}} } while(event.changes.any{it.pressed}) }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX};if(effect==3){cameraDistance=16f*density;rotationY=(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(-1f,1f)*-65f;alpha=1f-offset*.25f} },contentAlignment=Alignment.Center) {
+     Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode){detectTapGestures(onTap={if(markMode)saveMark(index,it.y/size.height)},onDoubleTap={zoom=if(zoom>1f)1f else 2.5f;pan=Offset.Zero})}.pointerInput(index){awaitEachGesture { awaitFirstDown(requireUnconsumed=false);do { val event=awaitPointerEvent();val fingers=event.changes.count{it.pressed};if(fingers>=2 || zoom>1f){val factor=event.calculateZoom();val delta=event.calculatePan();zoom=(zoom*factor).coerceIn(1f,5f);pan=if(zoom==1f)Offset.Zero else pan+delta;event.changes.forEach{it.consume()}} } while(event.changes.any{it.pressed}) }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX};if(effect==3){cameraDistance=16f*density;rotationY=(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(-1f,1f)*-65f;alpha=1f-offset*.25f;shadowElevation=offset*24f;transformOrigin=androidx.compose.ui.graphics.TransformOrigin(if(state.currentPage-index+state.currentPageOffsetFraction>0)0f else 1f,.5f)} },contentAlignment=Alignment.Center) {
       Box(Modifier.fillMaxSize().background(paperColor).graphicsLayer { scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y }) {
       if(pdf) { val bmp by produceState<Bitmap?>(null,book.path,index){value=withContext(Dispatchers.IO){pdfPage(book.path,index,1200).first}};if(bmp!=null) Image(bmp!!.asImageBitmap(),book.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) else CircularProgressIndicator() }
-      else Text(chunks[index],Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),style=MaterialTheme.typography.bodyLarge,fontSize=fontSize.sp,lineHeight=(fontSize*spacing).sp,color=inkColor)
+      else Text(chunks[index],Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),style=MaterialTheme.typography.bodyLarge,fontFamily=family(readerFamily),fontSize=fontSize.sp,lineHeight=(fontSize*spacing).sp,color=inkColor)
       Canvas(Modifier.fillMaxSize()){markers.filter{it.substringBefore(":")==index.toString()}.forEach{m->val y=(m.substringAfter(":").toFloatOrNull() ?: 0f)*size.height;drawLine(markColors[markColor].copy(alpha=.65f),Offset(0f,y),Offset(size.width,y),8f)}}
       }
      }
     }
-    if(vertical) VerticalPager(state,Modifier.weight(1f),userScrollEnabled=zoom==1f && !markMode){body(it)} else HorizontalPager(state,Modifier.weight(1f),userScrollEnabled=zoom==1f && !markMode){body(it)}
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
+     if(!vertical && dual && maxWidth>=720.dp){
+      val width=maxWidth
+      HorizontalPager(state,Modifier.fillMaxSize(),pageSize=androidx.compose.foundation.pager.PageSize.Fixed((width-8.dp)/2),pageSpacing=8.dp,userScrollEnabled=zoom==1f && !markMode){body(it)}
+     }else if(vertical)VerticalPager(state,Modifier.fillMaxSize(),userScrollEnabled=zoom==1f && !markMode){body(it)}else HorizontalPager(state,Modifier.fillMaxSize(),userScrollEnabled=zoom==1f && !markMode){body(it)}
+    }
     val seekScope=rememberCoroutineScope()
     var previewPage by remember(book.path){mutableStateOf<Int?>(null)}
     var jumpJob by remember(book.path){mutableStateOf<Job?>(null)}
@@ -688,6 +712,8 @@ class MainActivity : ComponentActivity() {
 
   }}
  }
+ private fun family(i:Int)=when(i){1->androidx.compose.ui.text.font.FontFamily.Serif;2->androidx.compose.ui.text.font.FontFamily.SansSerif;3->androidx.compose.ui.text.font.FontFamily.Monospace;else->androidx.compose.ui.text.font.FontFamily.Default}
+ private fun appTypography(i:Int):Typography{val t=Typography();val f=family(i);return t.copy(displayLarge=t.displayLarge.copy(fontFamily=f),displayMedium=t.displayMedium.copy(fontFamily=f),displaySmall=t.displaySmall.copy(fontFamily=f),headlineLarge=t.headlineLarge.copy(fontFamily=f),headlineMedium=t.headlineMedium.copy(fontFamily=f),headlineSmall=t.headlineSmall.copy(fontFamily=f),titleLarge=t.titleLarge.copy(fontFamily=f),titleMedium=t.titleMedium.copy(fontFamily=f),titleSmall=t.titleSmall.copy(fontFamily=f),bodyLarge=t.bodyLarge.copy(fontFamily=f),bodyMedium=t.bodyMedium.copy(fontFamily=f),bodySmall=t.bodySmall.copy(fontFamily=f),labelLarge=t.labelLarge.copy(fontFamily=f),labelMedium=t.labelMedium.copy(fontFamily=f),labelSmall=t.labelSmall.copy(fontFamily=f))}
  private fun readSample(book:BookEntry):String=try{
   val ext=book.name.substringAfterLast('.').lowercase()
   if(ext=="pdf")"" else if(ext=="epub")java.util.zip.ZipFile(book.path).use{zip->zip.entries().asSequence().filter{!it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","htm","xhtml")}.take(8).joinToString(" "){entry->zip.getInputStream(entry).bufferedReader().use{r->val b=CharArray(12000);val n=r.read(b);if(n>0)android.text.Html.fromHtml(String(b,0,n),0).toString()else ""}}}
