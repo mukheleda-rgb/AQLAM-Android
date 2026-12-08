@@ -1,6 +1,17 @@
 package com.aqlam.reader
 
 import android.os.Bundle
+import android.os.Build
+import android.os.Environment
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
+import android.os.storage.StorageManager
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,28 +56,44 @@ class MainActivity : ComponentActivity() {
    val tabs = if(arabic) listOf("الرئيسية","المكتبة","الإعدادات") else listOf("Home","Library","Settings")
    val pager = rememberPagerState { 3 }
    val scope = rememberCoroutineScope()
-   var books by remember { mutableStateOf(library.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }?.sortedBy { it.name } ?: emptyList()) }
+   var books by remember { mutableStateOf(emptyList<BookEntry>()) }
    var busy by remember { mutableStateOf(false) }
-   var imported by remember { mutableIntStateOf(0) }
-   var failed by remember { mutableIntStateOf(0) }
-   var showResult by remember { mutableStateOf(false) }
-   val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-    if (uris.isNotEmpty() && !busy) {
+   var allowed by remember { mutableStateOf(hasFileAccess()) }
+   var sort by remember { mutableIntStateOf(prefs.getInt("sort",0).coerceIn(0,2)) }
+   var descending by remember { mutableStateOf(prefs.getBoolean("descending",false)) }
+   var scanJob by remember { mutableStateOf<Job?>(null) }
+   fun scan() {
+    scanJob?.cancel()
+    allowed = hasFileAccess()
+    scanJob = scope.launch {
      busy = true
-     showResult = false
-     scope.launch {
-      try {
-       val count = withContext(Dispatchers.IO) {
-        uris.count { uri -> importBook(uri, library) }
-       }
-       imported = count
-       failed = uris.size - count
-       books = withContext(Dispatchers.IO) { library.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }?.sortedBy { it.name } ?: emptyList() }
-       showResult = true
-       pager.animateScrollToPage(1)
-      } finally { busy = false }
-     }
+     try { books = withContext(Dispatchers.IO) { scanBooks(library, allowed) } }
+     finally { busy = false }
     }
+   }
+   val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { scan() }
+   val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { scan() }
+   fun requestAccess() {
+    if(Build.VERSION.SDK_INT >= 30) {
+     try { settings.launch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + packageName))) }
+     catch(e: Exception) { settings.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+    } else permission.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+   }
+   LaunchedEffect(Unit) { scan() }
+   DisposableEffect(Unit) {
+    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+     if(event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) scan()
+    }
+    lifecycle.addObserver(observer)
+    onDispose { lifecycle.removeObserver(observer); scanJob?.cancel() }
+   }
+   val sorted = remember(books,sort,descending) {
+    val list = when(sort) {
+     1 -> books.sortedWith(compareBy<BookEntry> { it.modified }.thenBy { it.name.lowercase() })
+     2 -> books.sortedWith(compareBy<BookEntry> { it.size }.thenBy { it.name.lowercase() })
+     else -> books.sortedBy { it.name.lowercase() }
+    }
+    if(descending) list.asReversed() else list
    }
    MaterialTheme(colorScheme = if(dark) darkColorScheme(primary=colors[theme]) else lightColorScheme(primary=colors[theme])) {
     CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
@@ -84,7 +111,7 @@ class MainActivity : ComponentActivity() {
       }
       HorizontalPager(state=pager,modifier=Modifier.weight(1f)) { page ->
        Box(Modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
-       Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+       Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().fillMaxHeight().then(if(page==1) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(page==2) {
          Text(if(arabic) "تخصيص MIRA" else "MIRA customization",style=MaterialTheme.typography.headlineSmall)
          Row(verticalAlignment=Alignment.CenterVertically) { Text("العربية",Modifier.weight(1f)); Switch(arabic,{arabic=it;prefs.edit().putBoolean("arabic",it).apply()}) }
@@ -100,18 +127,30 @@ class MainActivity : ComponentActivity() {
            Text(if(arabic) "الكتب: ${books.size}" else "Books: ${books.size}")
           }
          }
-         Button(enabled=!busy,onClick={picker.launch(arrayOf("application/pdf","application/epub+zip","text/plain","application/octet-stream","application/zip"))},modifier=Modifier.fillMaxWidth()) {
-          Text(if(arabic) "استيراد الكتب" else "Import books")
-         }
+         if(!allowed) Button(onClick={requestAccess()},modifier=Modifier.fillMaxWidth()) { Text(if(arabic) "السماح بفحص جميع الملفات" else "Allow file scanning") }
+         else OutlinedButton(enabled=!busy,onClick={scan()},modifier=Modifier.fillMaxWidth()) { Text(if(arabic) "إعادة فحص الذاكرة" else "Rescan storage") }
          if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-         if(showResult) Text(if(arabic) "تم الاستيراد: $imported، تعذر: $failed" else "Imported: $imported, failed: $failed")
          if(page==1) {
-          if(books.isEmpty()) Text(if(arabic) "مكتبتك فارغة" else "Your library is empty")
-          books.forEach { book ->
-           Card(modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=opacity))) {
-            Column(Modifier.padding(16.dp)) {
-             Text(book.name,style=MaterialTheme.typography.titleMedium)
-             Text(book.extension.uppercase() + " • " + (book.length()/1024) + " KB")
+          var menu by remember { mutableStateOf(false) }
+          val labels = if(arabic) listOf("الاسم","التاريخ","الحجم") else listOf("Name","Date","Size")
+          Row(verticalAlignment=Alignment.CenterVertically) {
+           Box {
+            OutlinedButton(onClick={menu=true}) { Text((if(arabic) "فرز: " else "Sort: ") + labels[sort]) }
+            DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+             labels.forEachIndexed { i,label -> DropdownMenuItem(text={Text(label)},onClick={sort=i;menu=false;prefs.edit().putInt("sort",i).apply()}) }
+            }
+           }
+           TextButton(onClick={descending=!descending;prefs.edit().putBoolean("descending",descending).apply()}) { Text(if(descending) { if(arabic) "تنازلي ↓" else "Descending ↓" } else { if(arabic) "تصاعدي ↑" else "Ascending ↑" }) }
+          }
+          if(books.isEmpty() && !busy) Text(if(arabic) "لم يتم العثور على كتب" else "No books found")
+          LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+           items(sorted,key={it.path}) { book ->
+            Card(modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=opacity))) {
+             Column(Modifier.padding(16.dp)) {
+              Text(book.name,style=MaterialTheme.typography.titleMedium)
+              Text(book.name.substringAfterLast('.').uppercase() + " • " + android.text.format.Formatter.formatFileSize(this@MainActivity,book.size))
+              Text(java.text.DateFormat.getDateInstance().format(java.util.Date(book.modified)),style=MaterialTheme.typography.bodySmall)
+             }
             }
            }
           }
@@ -128,21 +167,31 @@ class MainActivity : ComponentActivity() {
    }
   }
  }
- private fun importBook(uri: Uri, library: File): Boolean {
-  var temp: File? = null
-  return try {
-   val raw = contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: return false
-   val name = raw.substringAfterLast('/').substringAfterLast('\\').filter { it.code >= 32 }.takeLast(180)
-   val ext = name.substringAfterLast('.', "").lowercase()
-   if(ext !in setOf("pdf","epub","txt")) return false
-   var target = File(library,name)
-   var index = 1
-   while(target.exists()) { target = File(library, name.substringBeforeLast('.') + " (" + index++ + ")." + ext) }
-   val pending = File(library, UUID.randomUUID().toString() + ".part")
-   temp = pending
-   val input = contentResolver.openInputStream(uri) ?: return false
-   input.use { source -> pending.outputStream().use { source.copyTo(it) } }
-   pending.renameTo(target)
-  } catch(e: Exception) { false } finally { temp?.delete() }
+ private data class BookEntry(val path:String,val name:String,val size:Long,val modified:Long)
+ private fun hasFileAccess(): Boolean = if(Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager() else checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED
+ private suspend fun scanBooks(library:File, allowed:Boolean):List<BookEntry> {
+  val roots = mutableListOf(library)
+  if(allowed) {
+   roots.add(Environment.getExternalStorageDirectory())
+   if(Build.VERSION.SDK_INT >= 30) getSystemService(StorageManager::class.java).storageVolumes.mapNotNullTo(roots) { it.directory }
+   else getExternalFilesDirs(null).filterNotNull().mapNotNullTo(roots) { f -> f.path.substringBefore("/Android/data/").takeIf { it != f.path }?.let { File(it) } }
+  }
+  val seen = HashSet<String>()
+  val result = ArrayList<BookEntry>()
+  val queue = java.util.ArrayDeque<File>()
+  roots.forEach { queue.add(it) }
+  while(queue.isNotEmpty()) {
+   coroutineContext.ensureActive()
+   val file = queue.removeLast()
+   val canonical = try { file.canonicalPath } catch(e:Exception) { continue }
+   if(!seen.add(canonical)) continue
+   if(file.isDirectory) {
+    if(file.name == "Android" && file != library) continue
+    try { file.listFiles()?.forEach { queue.add(it) } } catch(e:SecurityException) { }
+   } else if(file.isFile && file.extension.lowercase() in setOf("pdf","epub","txt")) {
+    result.add(BookEntry(canonical,file.name,file.length(),file.lastModified()))
+   }
+  }
+  return result
  }
 }
