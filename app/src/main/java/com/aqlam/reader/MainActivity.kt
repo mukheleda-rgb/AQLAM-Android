@@ -511,7 +511,44 @@ class MainActivity : ComponentActivity() {
      }
     }
     if(vertical) VerticalPager(state,Modifier.weight(1f),userScrollEnabled=zoom==1f && !markMode){body(it)} else HorizontalPager(state,Modifier.weight(1f),userScrollEnabled=zoom==1f && !markMode){body(it)}
-    Text("${state.currentPage+1} / $total")
+    val seekScope=rememberCoroutineScope()
+    var previewPage by remember(book.path){mutableStateOf<Int?>(null)}
+    var jumpJob by remember(book.path){mutableStateOf<Job?>(null)}
+    val displayed=previewPage ?: state.currentPage
+    val progress=if(total<=1)1f else displayed.toFloat()/(total-1)
+    Box(Modifier.fillMaxWidth()) {
+     Column(Modifier.fillMaxWidth()) {
+      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+       Slider(value=displayed.toFloat(),onValueChange={previewPage=it.toInt().coerceIn(0,total-1)},onValueChangeFinished={
+        val target=previewPage
+        if(target!=null){jumpJob?.cancel();jumpJob=seekScope.launch{try{state.scrollToPage(target)}finally{previewPage=null}}}
+       },valueRange=0f..(total-1).coerceAtLeast(1).toFloat(),enabled=total>1,modifier=Modifier.fillMaxWidth())
+      }
+      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+       Text((if(arabic)"الصفحة " else "Page ")+ "${displayed+1} / $total",style=MaterialTheme.typography.labelLarge)
+       Text("${((displayed+1)*100.0/total).toInt()}%",style=MaterialTheme.typography.labelLarge)
+      }
+     }
+     if(previewPage!=null){
+      val thumbnail by produceState<Bitmap?>(null,book.path,displayed){
+       value=null
+       if(pdf){kotlinx.coroutines.delay(90);value=withContext(Dispatchers.IO){pdfPage(book.path,displayed,180).first}}
+      }
+      BoxWithConstraints(Modifier.fillMaxWidth().height(1.dp)){
+       val cardWidth=112.dp
+       val x=((maxWidth-cardWidth).coerceAtLeast(0.dp)*progress)
+       Card(Modifier.offset(x=x,y=(-174).dp).width(cardWidth).height(166.dp),elevation=CardDefaults.cardElevation(defaultElevation=8.dp)){
+        Column(Modifier.fillMaxSize().padding(6.dp),horizontalAlignment=Alignment.CenterHorizontally){
+         Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surface),contentAlignment=Alignment.Center){
+          if(pdf){if(thumbnail!=null)Image(thumbnail!!.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)else CircularProgressIndicator(Modifier.size(22.dp))}
+          else Text(chunks[displayed],Modifier.fillMaxSize().padding(5.dp),fontSize=5.sp,lineHeight=7.sp,maxLines=18)
+         }
+         Text((if(arabic)"صفحة " else "Page ")+(displayed+1),style=MaterialTheme.typography.labelMedium)
+        }
+       }
+      }
+     }
+    }
    }
   } }
  }
