@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+ private val coverCache=object:android.util.LruCache<String,Bitmap>(16*1024*1024){override fun sizeOf(key:String,value:Bitmap)=value.allocationByteCount}
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
   enableEdgeToEdge()
@@ -165,7 +166,7 @@ class MainActivity : ComponentActivity() {
    var info by remember { mutableStateOf<BookEntry?>(null) }
    var removeShelf by remember { mutableStateOf<Shelf?>(null) }
    var titleStyle by remember{mutableIntStateOf(prefs.getInt("titleStyle",0).coerceIn(0,4))}
-   var fontChoice by remember{mutableIntStateOf(prefs.getInt("fontChoice",0).coerceIn(0,3))}
+   var fontChoice by remember{mutableIntStateOf(prefs.getInt("fontChoice",4).coerceIn(0,4))}
    var cropY by remember{mutableFloatStateOf(prefs.getFloat("cropY",.5f))}
    var cropHeight by remember{mutableFloatStateOf(prefs.getFloat("cropHeight",1f))}
    var effects by remember { mutableStateOf(prefs.getBoolean("effects",true)) }
@@ -184,7 +185,7 @@ class MainActivity : ComponentActivity() {
    }
    val pulse=rememberInfiniteTransition(label="title")
    val phase by pulse.animateFloat(0f,1f,infiniteRepeatable(tween(2200),RepeatMode.Reverse),label="phase")
-   var formats by remember { mutableStateOf(prefs.getStringSet("formats",setOf("pdf","epub","txt","html","htm","md","csv"))?.toSet() ?: setOf("pdf","epub","txt","html","htm","md","csv")) }
+   var formats by remember { mutableStateOf(prefs.getStringSet("formats",setOf("pdf","epub","txt","html","htm","md","csv","docx","fb2","json","log","tsv"))?.toSet() ?: setOf("pdf","epub","txt","html","htm","md","csv","docx","fb2","json","log","tsv")) }
    var libraryQuery by remember { mutableStateOf("") }
    var contentQuery by remember { mutableStateOf("") }
    var contentMatches by remember { mutableStateOf<Set<String>?>(null) }
@@ -248,7 +249,7 @@ class MainActivity : ComponentActivity() {
          TextButton(onClick={bgTarget=6;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "اختيار الصورة البانورامية" else "Choose panoramic image")}
          tabs.forEachIndexed { i,label -> Row(verticalAlignment=Alignment.CenterVertically) { Text(label,Modifier.weight(1f));TextButton(onClick={bgTarget=i;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "صورة" else "Image")};TextButton(onClick={File(filesDir,"bg"+i).delete();bgRevision++}){Text(if(arabic) "إزالة" else "Remove")} } }
          Text(if(arabic)"خط التطبيق" else "App font")
-         (if(arabic)listOf("النظام","نسخي","بسيط","أحادي")else listOf("System","Serif","Sans","Monospace")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==i,{fontChoice=i;prefs.edit().putInt("fontChoice",i).apply()});Text(n)}}
+         (if(arabic)listOf("النظام","نسخي","بسيط","أحادي","El Messiri")else listOf("System","Serif","Sans","Monospace","El Messiri")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==i,{fontChoice=i;prefs.edit().putInt("fontChoice",i).apply()});Text(n)}}
          Text(if(arabic)"تأثير العنوان" else "Title effect")
          (if(arabic)listOf("خط متحرك","تلاشي","نبض","موجة","ميلان")else listOf("Underline","Fade","Pulse","Wave","Tilt")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(titleStyle==i,{titleStyle=i;prefs.edit().putInt("titleStyle",i).apply()});Text(n)}}
          if(panoramic){
@@ -332,7 +333,7 @@ class MainActivity : ComponentActivity() {
          if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
 
 
-          Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("pdf","epub","txt","html","md","csv").forEach { ext -> FilterChip(selected=ext in formats,onClick={formats=if(ext in formats)formats-ext else formats+ext;prefs.edit().putStringSet("formats",formats).apply()},label={Text(ext.uppercase())}) }}
+          Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("pdf","epub","txt","html","md","csv","docx","fb2","json","log","tsv").forEach { ext -> FilterChip(selected=ext in formats,onClick={formats=if(ext in formats)formats-ext else formats+ext;prefs.edit().putStringSet("formats",formats).apply()},label={Text(ext.uppercase())}) }}
           val labels = if(arabic) listOf("الاسم","التاريخ","الحجم") else listOf("Name","Date","Size")
           Row(verticalAlignment=Alignment.CenterVertically) {
            Box {
@@ -474,6 +475,12 @@ class MainActivity : ComponentActivity() {
   val arr=data.optJSONArray("results") ?: JSONArray()
   return List(minOf(arr.length(),12)) { i -> val o=arr.getJSONObject(i);val f=o.optJSONObject("formats") ?: JSONObject();OnlineBook(o.optString("title"),o.optJSONArray("authors")?.optJSONObject(0)?.optString("name") ?: "",o.optJSONArray("summaries")?.optString(0) ?: "", "https://www.gutenberg.org/ebooks/"+o.optInt("id"),f.optString("image/jpeg"),if(o.optBoolean("copyright",true)) "" else f.optString("application/epub+zip"),"") }
  }
+ private fun wikiBooks(query:String,arabic:Boolean):List<OnlineBook>{
+  val host=if(arabic)"ar.wikisource.org" else "en.wikisource.org"
+  val data=getJson("https://"+host+"/w/api.php?action=query&list=search&format=json&srlimit=15&srnamespace=0&srsearch="+java.net.URLEncoder.encode(query,"UTF-8"))
+  val arr=data.optJSONObject("query")?.optJSONArray("search") ?: JSONArray()
+  return List(arr.length()){i->val o=arr.getJSONObject(i);OnlineBook(o.optString("title"),"Wikisource",android.text.Html.fromHtml(o.optString("snippet"),0).toString(),"https://"+host+"/?curid="+o.optLong("pageid"),"","","")}
+ }
  @Composable private fun OnlineBooks(arabic:Boolean,opacity:Float,library:File,onDownloaded:()->Unit) {
   var query by remember { mutableStateOf("science") }
   var submitted by remember { mutableStateOf(query) }
@@ -489,13 +496,13 @@ class MainActivity : ComponentActivity() {
   val scope=rememberCoroutineScope()
   LaunchedEffect(submitted,mode,revision) {
    loading=true;error=false;results=emptyList()
-   try { results=withContext(Dispatchers.IO){if(mode==1) freeBooks(submitted) else { val primary=try { onlineSearch(submitted,mode==2) } catch(e:Exception){emptyList()};if(primary.isNotEmpty()) primary else openLibrary(submitted,mode==2) }} }
+   try { results=withContext(Dispatchers.IO){if(mode==1) freeBooks(submitted) else if(mode==3) wikiBooks(submitted,arabic) else { val primary=try { onlineSearch(submitted,mode==2) } catch(e:Exception){emptyList()};if(primary.isNotEmpty()) primary else openLibrary(submitted,mode==2) }} }
    catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){error=true} finally {loading=false}
   }
   Text(if(arabic) "اكتشف كتباً من الإنترنت" else "Discover books online",style=MaterialTheme.typography.titleLarge)
   OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text(if(arabic) "المجال أو اسم الكتاب" else "Topic or title")})
   Button(onClick={submitted=query.trim().ifEmpty{"science"};revision++}){Text(if(arabic) "بحث" else "Search")}
-  Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) { (if(arabic) listOf("اقتراحات","مجانية","الأحدث") else listOf("Suggested","Free","Latest")).forEachIndexed { i,label -> FilterChip(selected=mode==i,onClick={mode=i},label={Text(label)}) } }
+  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) { (if(arabic) listOf("اقتراحات","مجانية","الأحدث","ويكي مصدر") else listOf("Suggested","Free","Latest","Wikisource")).forEachIndexed { i,label -> FilterChip(selected=mode==i,onClick={mode=i},label={Text(label)}) } }
   if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
   if(error) TextButton(onClick={revision++}){Text(if(arabic) "تعذر الاتصال • إعادة المحاولة" else "Connection failed • Retry")}
   if(!loading && !error && results.isEmpty()) Text(if(arabic) "لا توجد نتائج" else "No results")
@@ -524,7 +531,7 @@ class MainActivity : ComponentActivity() {
  private fun loadShelves(raw:String):List<Shelf> = try { val a=JSONArray(raw); List(a.length()) { i -> val o=a.getJSONObject(i);val p=o.getJSONArray("paths");Shelf(o.getString("id"),o.getString("name"),List(p.length()){p.getString(it)}) } } catch(e:Exception){emptyList()}
  @OptIn(ExperimentalFoundationApi::class)
  @Composable private fun BookTile(book:BookEntry,grid:Boolean,opacity:Float,modifier:Modifier,onLong:()->Unit,onClick:()->Unit) {
-  val cover by produceState<Bitmap?>(null,book.path,book.modified) { value=withContext(Dispatchers.IO) { if(book.name.endsWith(".pdf",true)) pdfPage(book.path,0,220).first else if(book.name.endsWith(".epub",true)) epubCover(book.path) else null } }
+  val cover by produceState<Bitmap?>(null,book.path,book.modified) { value=withContext(Dispatchers.IO) { val key=book.path+":"+book.modified;coverCache.get(key) ?: (if(book.name.endsWith(".pdf",true)) pdfPage(book.path,0,220).first else if(book.name.endsWith(".epub",true)) epubCover(book.path) else null)?.also{coverCache.put(key,it)} } }
   Card(modifier=modifier.combinedClickable(onClick=onClick,onLongClick=onLong),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=opacity))) {
    if(grid) Column(Modifier.padding(8.dp)) { Cover(book,cover,Modifier.fillMaxWidth().aspectRatio(.68f));Text(book.name,maxLines=2,style=MaterialTheme.typography.bodyMedium) }
    else Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically) { Cover(book,cover,Modifier.width(52.dp).aspectRatio(.68f));Spacer(Modifier.width(12.dp));Column { Text(book.name,maxLines=2);Text(android.text.format.Formatter.formatFileSize(this@MainActivity,book.size)) } }
@@ -564,7 +571,7 @@ class MainActivity : ComponentActivity() {
   var paper by remember { mutableIntStateOf(prefs.getInt("readerPaper",0)) }
   var readerSettings by remember { mutableStateOf(false) }
   var dual by remember{mutableStateOf(prefs.getBoolean("dual",true))}
-  var readerFamily by remember{mutableIntStateOf(prefs.getInt("readerFamily",0).coerceIn(0,3))}
+  var readerFamily by remember{mutableIntStateOf(prefs.getInt("readerFamily",4).coerceIn(0,4))}
   val paperColor=when(paper){1->Color(0xFFF5E8CD);2->Color(0xFF16191D);3->Color(0xFFDFE9D9);else->MaterialTheme.colorScheme.surface}
   val inkColor=when(paper){1,3->Color(0xFF302C24);2->Color(0xFFD5D0C4);else->MaterialTheme.colorScheme.onSurface}
   if(readerSettings) AlertDialog(onDismissRequest={readerSettings=false},title={Text(if(arabic)"إعدادات القراءة" else "Reading settings")},text={Column(Modifier.verticalScroll(rememberScrollState())){
@@ -575,13 +582,13 @@ class MainActivity : ComponentActivity() {
    Text((if(arabic)"الهوامش: " else "Margins: ")+margin.toInt())
    Slider(margin,{margin=it;prefs.edit().putFloat("readerMargin",it).apply()},valueRange=4f..32f)
    Row(verticalAlignment=Alignment.CenterVertically){Switch(dual,{dual=it;prefs.edit().putBoolean("dual",it).apply()});Text(if(arabic)"صفحتان للشاشات الكبيرة" else "Two pages on large screens")}
-   (if(arabic)listOf("خط النظام","نسخي","بسيط","أحادي")else listOf("System","Serif","Sans","Monospace")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(readerFamily==i,{readerFamily=i;prefs.edit().putInt("readerFamily",i).apply()});Text(n)}}
+   (if(arabic)listOf("خط النظام","نسخي","بسيط","أحادي","El Messiri")else listOf("System","Serif","Sans","Monospace","El Messiri")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(readerFamily==i,{readerFamily=i;prefs.edit().putInt("readerFamily",i).apply()});Text(n)}}
    Text(if(arabic)"لون الورق" else "Paper color")
    (if(arabic)listOf("حسب الثيم","ورقي دافئ","ليلي","أخضر هادئ")else listOf("Theme","Sepia","Night","Soft green")).forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(paper==i,{paper=i;prefs.edit().putInt("readerPaper",i).apply()});Text(label)}}
    if(pdf)Text(if(arabic)"حجم الخط والتباعد والهوامش للكتب النصية فقط" else "Font size, spacing and margins apply to text books only")
   }},confirmButton={TextButton(onClick={readerSettings=false}){Text(if(arabic)"تم" else "Done")}})
   val count by produceState(0,book.path) { if(pdf) value=withContext(Dispatchers.IO){pdfPage(book.path,0,32).second} }
-  val content by produceState<String?>(null,book.path) { if(!pdf) value=withContext(Dispatchers.IO){try { if(book.name.substringAfterLast('.').lowercase() in setOf("txt","md","csv","html","htm")) File(book.path).bufferedReader().use { reader -> val buf=CharArray(1000000);val n=reader.read(buf);val raw=if(n>0)String(buf,0,n)else "";if(book.name.substringAfterLast('.').lowercase() in setOf("html","htm"))android.text.Html.fromHtml(raw,0).toString()else raw } else java.util.zip.ZipFile(book.path).use { zip -> zip.entries().asSequence().filter { !it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","xhtml","htm") }.take(100).joinToString("\\n\\n") { e -> zip.getInputStream(e).bufferedReader().use { r -> val buf=CharArray(50000);val n=r.read(buf);if(n>0) android.text.Html.fromHtml(String(buf,0,n),0).toString() else "" } }.take(1000000) } } catch(e:Exception){""}} }
+  val content by produceState<String?>(null,book.path) { if(!pdf) value=withContext(Dispatchers.IO){try { if(book.name.substringAfterLast('.').lowercase() in ExtraBooks.extensions) ExtraBooks.read(File(book.path),1000000) else if(book.name.substringAfterLast('.').lowercase() in setOf("txt","md","csv","html","htm")) File(book.path).bufferedReader().use { reader -> val buf=CharArray(1000000);val n=reader.read(buf);val raw=if(n>0)String(buf,0,n)else "";if(book.name.substringAfterLast('.').lowercase() in setOf("html","htm"))android.text.Html.fromHtml(raw,0).toString()else raw } else java.util.zip.ZipFile(book.path).use { zip -> zip.entries().asSequence().filter { !it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","xhtml","htm") }.take(100).joinToString("\\n\\n") { e -> zip.getInputStream(e).bufferedReader().use { r -> val buf=CharArray(50000);val n=r.read(buf);if(n>0) android.text.Html.fromHtml(String(buf,0,n),0).toString() else "" } }.take(1000000) } } catch(e:Exception){""}} }
   Scaffold { padding -> Column(Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
    Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=close){Text(if(arabic) "رجوع" else "Back")};Text(book.name,Modifier.weight(1f),maxLines=2)}
    Row { TextButton(onClick={vertical=!vertical;prefs.edit().putBoolean("vertical",vertical).apply()}){Text(if(vertical) { if(arabic) "عمودي" else "Vertical" } else { if(arabic) "أفقي" else "Horizontal" })};TextButton(onClick={effect=(effect+1)%4;prefs.edit().putInt("effect",effect).apply()}){Text((if(arabic) "تأثير: " else "Effect: ")+ (if(arabic) listOf("بدون","تلاشي","تكبير","ورق ثلاثي الأبعاد") else listOf("None","Fade","Scale","3D paper"))[effect])} }
@@ -599,6 +606,7 @@ class MainActivity : ComponentActivity() {
     val readerScope=rememberCoroutineScope()
     var searchOpen by remember { mutableStateOf(false) }
     var toolsOpen by remember{mutableStateOf(false)}
+    var aiOpen by remember{mutableStateOf(false)}
     var highlight by remember(book.path){mutableStateOf(prefs.getString("highlight:"+book.path,"") ?: "")}
     var highlightOpen by remember{mutableStateOf(false)}
     var query by remember { mutableStateOf("") }
@@ -606,6 +614,7 @@ class MainActivity : ComponentActivity() {
     var note by remember(state.currentPage){mutableStateOf(prefs.getString("note:"+book.path+":"+state.currentPage,"") ?: "")}
     var markColor by remember { mutableIntStateOf(prefs.getInt("markColor",0).coerceIn(0,3)) }
     val markColors=listOf(Color(0xFFFFC04D),Color(0xFF70D6B4),Color(0xFFFF8CB4),Color(0xFF70B9FF))
+    if(aiOpen) AiBookDialog(arabic,book.name,content.orEmpty(),state.currentPage,{aiOpen=false})
     if(toolsOpen) BookTools(arabic,book.name,chunks[state.currentPage.coerceIn(0,chunks.lastIndex)],{toolsOpen=false})
     if(highlightOpen)AlertDialog(onDismissRequest={highlightOpen=false},title={Text(if(arabic)"تظليل عبارة" else "Highlight phrase")},text={OutlinedTextField(highlight,{highlight=it})},confirmButton={TextButton(onClick={prefs.edit().putString("highlight:"+book.path,highlight).apply();highlightOpen=false}){Text(if(arabic)"حفظ" else "Save")}})
     if(searchOpen)AlertDialog(onDismissRequest={searchOpen=false},title={Text(if(arabic)"بحث في الكتاب" else "Search book")},text={Column{
@@ -621,7 +630,7 @@ class MainActivity : ComponentActivity() {
      TextButton(onClick={markColor=(markColor+1)%4;prefs.edit().putInt("markColor",markColor).apply()}){Box(Modifier.size(22.dp).background(markColors[markColor],RoundedCornerShape(5.dp)))}
     }
     fun saveMark(index:Int,y:Float){val key=index.toString()+":"+y.coerceIn(0f,1f);markers=markers+key;prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply();markMode=false}
-    Row(Modifier.horizontalScroll(rememberScrollState())) { if(!pdf){TextButton(onClick={toolsOpen=true}){Text(if(arabic)"أدوات الكتاب" else "Book tools")};TextButton(onClick={highlightOpen=true}){Text(if(arabic)"تظليل النص" else "Highlight")}};TextButton(onClick={markMode=!markMode}){Text(if(arabic) "تحديد موضع" else "Mark position")};TextButton(onClick={markers=markers.filterNot{it.substringBefore(":")==state.currentPage.toString()}.toSet();prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply()}){Text(if(arabic) "مسح العلامة" else "Clear mark")} }
+    Row(Modifier.horizontalScroll(rememberScrollState())) { if(!pdf){TextButton(onClick={aiOpen=true}){Text("AI")};TextButton(onClick={toolsOpen=true}){Text(if(arabic)"أدوات الكتاب" else "Book tools")};TextButton(onClick={highlightOpen=true}){Text(if(arabic)"تظليل النص" else "Highlight")}};TextButton(onClick={markMode=!markMode}){Text(if(arabic) "تحديد موضع" else "Mark position")};TextButton(onClick={markers=markers.filterNot{it.substringBefore(":")==state.currentPage.toString()}.toSet();prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply()}){Text(if(arabic) "مسح العلامة" else "Clear mark")} }
     if(markMode) Text(if(arabic) "المس السطر لتحديده" else "Tap the reading position")
     val body: @Composable (Int)->Unit = { index ->
      val offset=abs(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(0f,1f)
@@ -737,11 +746,11 @@ class MainActivity : ComponentActivity() {
    Text(answer)
   }},confirmButton={TextButton(onClick=close){Text(if(arabic)"إغلاق" else "Close")}})
  }
- private fun family(i:Int)=when(i){1->androidx.compose.ui.text.font.FontFamily.Serif;2->androidx.compose.ui.text.font.FontFamily.SansSerif;3->androidx.compose.ui.text.font.FontFamily.Monospace;else->androidx.compose.ui.text.font.FontFamily.Default}
+ private fun family(i:Int)=when(i){1->androidx.compose.ui.text.font.FontFamily.Serif;2->androidx.compose.ui.text.font.FontFamily.SansSerif;3->androidx.compose.ui.text.font.FontFamily.Monospace;4->androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.el_messiri,FontWeight.Normal));else->androidx.compose.ui.text.font.FontFamily.Default}
  private fun appTypography(i:Int):Typography{val t=Typography();val f=family(i);return t.copy(displayLarge=t.displayLarge.copy(fontFamily=f),displayMedium=t.displayMedium.copy(fontFamily=f),displaySmall=t.displaySmall.copy(fontFamily=f),headlineLarge=t.headlineLarge.copy(fontFamily=f),headlineMedium=t.headlineMedium.copy(fontFamily=f),headlineSmall=t.headlineSmall.copy(fontFamily=f),titleLarge=t.titleLarge.copy(fontFamily=f),titleMedium=t.titleMedium.copy(fontFamily=f),titleSmall=t.titleSmall.copy(fontFamily=f),bodyLarge=t.bodyLarge.copy(fontFamily=f),bodyMedium=t.bodyMedium.copy(fontFamily=f),bodySmall=t.bodySmall.copy(fontFamily=f),labelLarge=t.labelLarge.copy(fontFamily=f),labelMedium=t.labelMedium.copy(fontFamily=f),labelSmall=t.labelSmall.copy(fontFamily=f))}
  private fun readSample(book:BookEntry):String=try{
   val ext=book.name.substringAfterLast('.').lowercase()
-  if(ext=="pdf")"" else if(ext=="epub")java.util.zip.ZipFile(book.path).use{zip->zip.entries().asSequence().filter{!it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","htm","xhtml")}.take(8).joinToString(" "){entry->zip.getInputStream(entry).bufferedReader().use{r->val b=CharArray(12000);val n=r.read(b);if(n>0)android.text.Html.fromHtml(String(b,0,n),0).toString()else ""}}}
+  if(ext=="pdf")"" else if(ext in ExtraBooks.extensions)ExtraBooks.read(File(book.path),60000) else if(ext=="epub")java.util.zip.ZipFile(book.path).use{zip->zip.entries().asSequence().filter{!it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","htm","xhtml")}.take(8).joinToString(" "){entry->zip.getInputStream(entry).bufferedReader().use{r->val b=CharArray(12000);val n=r.read(b);if(n>0)android.text.Html.fromHtml(String(b,0,n),0).toString()else ""}}}
   else File(book.path).bufferedReader().use{r->val b=CharArray(60000);val n=r.read(b);if(n>0)String(b,0,n)else ""}
  }catch(e:Exception){""}
  private suspend fun searchContents(books:List<BookEntry>,query:String):Set<String>{
@@ -751,7 +760,7 @@ class MainActivity : ComponentActivity() {
    val ext=book.name.substringAfterLast('.').lowercase()
    if(ext=="pdf")continue
    val found=try{
-    if(ext=="epub")java.util.zip.ZipFile(book.path).use{zip->zip.entries().asSequence().filter{!it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","htm","xhtml")}.take(300).any{entry->coroutineContext.ensureActive();zip.getInputStream(entry).bufferedReader().use{reader->val buf=CharArray(200000);val n=reader.read(buf);n>0 && android.text.Html.fromHtml(String(buf,0,n),0).toString().contains(query,true)}}}
+    if(ext in ExtraBooks.extensions)ExtraBooks.read(File(book.path),1000000).contains(query,true) else if(ext=="epub")java.util.zip.ZipFile(book.path).use{zip->zip.entries().asSequence().filter{!it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","htm","xhtml")}.take(300).any{entry->coroutineContext.ensureActive();zip.getInputStream(entry).bufferedReader().use{reader->val buf=CharArray(200000);val n=reader.read(buf);n>0 && android.text.Html.fromHtml(String(buf,0,n),0).toString().contains(query,true)}}}
     else File(book.path).bufferedReader().use{reader->val buf=CharArray(16384);var tail="";var hit=false;while(!hit){coroutineContext.ensureActive();val n=reader.read(buf);if(n<0)break;val part=tail+String(buf,0,n);hit=part.contains(query,true);tail=part.takeLast((query.length-1).coerceAtLeast(0))};hit}
    }catch(e:java.io.IOException){false}catch(e:SecurityException){false}
    if(found)matches.add(book.path)
@@ -791,7 +800,7 @@ class MainActivity : ComponentActivity() {
    if(file.isDirectory) {
     if(file.name == "Android" && file != library) continue
     try { file.listFiles()?.forEach { queue.add(it) } } catch(e:SecurityException) { }
-   } else if(file.isFile && file.extension.lowercase() in setOf("pdf","epub","txt","html","htm","md","csv")) {
+   } else if(file.isFile && file.extension.lowercase() in setOf("pdf","epub","txt","html","htm","md","csv","docx","fb2","json","log","tsv")) {
     result.add(BookEntry(canonical,file.name,file.length(),file.lastModified()))
    }
   }
