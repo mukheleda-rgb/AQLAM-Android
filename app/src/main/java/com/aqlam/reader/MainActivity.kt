@@ -143,6 +143,22 @@ class MainActivity : ComponentActivity() {
    var deleteBooks by remember { mutableStateOf(false) }
    var operationMessage by remember { mutableStateOf("") }
    var autoShelves by remember { mutableStateOf(prefs.getBoolean("autoShelves",false)) }
+   val contentCategories by produceState<Map<String,String>>(emptyMap(),books,arabic,autoShelves){
+    value=if(autoShelves)withContext(Dispatchers.IO){books.associate{book->coroutineContext.ensureActive();book.path to classify(book,arabic,readSample(book))}}else emptyMap()
+   }
+   val backupPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
+    if(uri!=null){val data=JSONObject().put("version",1).put("shelves",JSONArray(prefs.getString("shelves","[]") ?: "[]")).put("favorites",JSONArray(favorites.toList())).put("recent",JSONArray(recent)).put("favoriteShelf",favoriteShelf).toString()
+     scope.launch{val ok=withContext(Dispatchers.IO){try{contentResolver.openOutputStream(uri)?.use{it.write(data.toByteArray(Charsets.UTF_8))}!=null}catch(e:Exception){false}};operationMessage=if(ok) (if(arabic)"تم حفظ النسخة الاحتياطية" else "Backup saved") else (if(arabic)"تعذر الحفظ" else "Backup failed")}
+    }
+   }
+   var restoreData by remember { mutableStateOf<String?>(null) }
+   val restorePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{
+    restoreData=withContext(Dispatchers.IO){try{contentResolver.openInputStream(uri)?.bufferedReader()?.use{reader->val buf=CharArray(2000000);val n=reader.read(buf);if(n>0)String(buf,0,n)else null}}catch(e:Exception){null}}
+    if(restoreData==null)operationMessage=if(arabic)"تعذر قراءة النسخة" else "Cannot read backup"
+   }}
+   if(restoreData!=null)AlertDialog(onDismissRequest={restoreData=null},title={Text(if(arabic)"استعادة الرفوف والمفضلات؟" else "Restore shelves and favorites?")},text={Text(if(arabic)"سيتم استبدال بيانات الرفوف والمفضلات الحالية، دون حذف ملفات الكتب." else "Current shelf and favorite metadata will be replaced. Book files are not deleted.")},confirmButton={TextButton(onClick={
+    try{val obj=JSONObject(restoreData!!);require(obj.getInt("version")==1);val raw=obj.getJSONArray("shelves").toString();val restored=loadShelves(raw);require(restored.size==obj.getJSONArray("shelves").length());val fav=loadPaths(obj.getJSONArray("favorites").toString()).toSet();val rec=loadPaths(obj.getJSONArray("recent").toString());val pin=obj.optString("favoriteShelf");saveShelves(restored);favorites=fav;recent=rec;favoriteShelf=pin;prefs.edit().putStringSet("favorites",fav).putString("recent",JSONArray(rec).toString()).putString("favoriteShelf",pin).apply();operationMessage=if(arabic)"تمت الاستعادة" else "Restored"}catch(e:Exception){operationMessage=if(arabic)"نسخة غير صالحة" else "Invalid backup"};restoreData=null
+   }){Text(if(arabic)"استعادة" else "Restore")}},dismissButton={TextButton(onClick={restoreData=null}){Text(if(arabic)"إلغاء" else "Cancel")}})
    var addToShelf by remember { mutableStateOf<BookEntry?>(null) }
    var editShelf by remember { mutableStateOf<Shelf?>(null) }
    var shelfName by remember { mutableStateOf("") }
@@ -214,6 +230,7 @@ class MainActivity : ComponentActivity() {
        Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().fillMaxHeight().then(if(page==1 || page==2) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(page==4) { OnlineBooks(arabic,opacity,library){scan()} } else if(page==3) {
          Text(if(arabic) "تخصيص MIRA" else "MIRA customization",style=MaterialTheme.typography.headlineSmall)
+         Row{OutlinedButton(onClick={backupPicker.launch("AQLAM-backup.json")}){Text(if(arabic)"نسخ احتياطي" else "Backup")};TextButton(onClick={restorePicker.launch(arrayOf("application/json","text/plain"))}){Text(if(arabic)"استعادة" else "Restore")}}
          Row(verticalAlignment=Alignment.CenterVertically) { Text("العربية",Modifier.weight(1f)); Switch(arabic,{arabic=it;prefs.edit().putBoolean("arabic",it).apply()}) }
          Row(verticalAlignment=Alignment.CenterVertically) { Text(if(arabic) "الوضع الليلي" else "Dark mode",Modifier.weight(1f)); Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()}) }
          Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic)"خلفية موحدة" else "Unified background",Modifier.weight(1f));Switch(unified,{unified=it;if(it)panoramic=false;prefs.edit().putBoolean("unified",it).putBoolean("panoramic",panoramic).apply()})}
@@ -235,7 +252,7 @@ class MainActivity : ComponentActivity() {
         } else if(page==2) {
          Button(onClick={shelfName="";editShelf=Shelf(UUID.randomUUID().toString(),"",emptyList())}) { Text(if(arabic) "إنشاء رف جديد" else "Create shelf") }
          Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic)"رفوف تلقائية" else "Automatic shelves",Modifier.weight(1f));Switch(autoShelves,{autoShelves=it;prefs.edit().putBoolean("autoShelves",it).apply()})}
-         val automatic=remember(books,arabic,autoShelves){if(autoShelves) books.groupBy{classify(it,arabic)}.map{(name,members)->Shelf("auto:"+name,name,members.map{it.path})}.sortedBy{it.name} else emptyList()}
+         val automatic=remember(books,arabic,autoShelves,contentCategories){if(autoShelves) books.groupBy{contentCategories[it.path] ?: classify(it,arabic)}.map{(name,members)->Shelf("auto:"+name,name,members.map{it.path})}.sortedBy{it.name} else emptyList()}
          val shelfState=rememberLazyListState()
          LazyColumn(Modifier.weight(1f),state=shelfState,verticalArrangement=Arrangement.spacedBy(16.dp)) {
           items(shelves+automatic,key={it.id}) { shelf ->
@@ -484,7 +501,7 @@ class MainActivity : ComponentActivity() {
  }
  private fun orderBooks(books:List<BookEntry>,sort:Int,desc:Boolean):List<BookEntry>{val ordered=when(sort){1->books.sortedBy{it.modified};2->books.sortedBy{it.size};else->books.sortedBy{it.name.lowercase()}};return if(desc)ordered.asReversed() else ordered}
  @Composable private fun SortChoice(arabic:Boolean,sort:Int,change:(Int)->Unit){var open by remember{mutableStateOf(false)};val labels=if(arabic)listOf("الاسم","التاريخ","الحجم")else listOf("Name","Date","Size");Box{TextButton(onClick={open=true}){Text(labels[sort.coerceIn(0,2)])};DropdownMenu(open,{open=false}){labels.forEachIndexed{i,label->DropdownMenuItem(text={Text(label)},onClick={change(i);open=false})}}}}
- private fun classify(book:BookEntry,arabic:Boolean):String{val name=(book.name+" "+File(book.path).parentFile?.name.orEmpty()).lowercase();val categories=listOf(Triple("الهندسة","Engineering",listOf("هندسة","engineering","mechanical","نفط","petroleum")),Triple("الدين","Religion",listOf("قرآن","قران","تفسير","حديث","islam","quran")),Triple("الروايات","Fiction",listOf("رواية","روايات","novel","fiction")),Triple("التاريخ","History",listOf("تاريخ","history")),Triple("العلوم","Science",listOf("علوم","فيزياء","كيمياء","science","physics","chemistry")),Triple("التقنية","Technology",listOf("برمجة","programming","computer","kotlin","python")));val match=categories.firstOrNull{c->c.third.any{name.contains(it)}};return if(match!=null){if(arabic)match.first else match.second}else book.name.substringAfterLast('.').uppercase()}
+ private fun classify(book:BookEntry,arabic:Boolean,sample:String=""):String{val name=(book.name+" "+File(book.path).parentFile?.name.orEmpty()).lowercase();val categories=listOf(Triple("الهندسة","Engineering",listOf("هندسة","engineering","mechanical","نفط","petroleum")),Triple("الدين","Religion",listOf("قرآن","قران","تفسير","حديث","islam","quran")),Triple("الروايات","Fiction",listOf("رواية","روايات","novel","fiction")),Triple("التاريخ","History",listOf("تاريخ","history")),Triple("العلوم","Science",listOf("علوم","فيزياء","كيمياء","science","physics","chemistry")),Triple("التقنية","Technology",listOf("برمجة","programming","computer","kotlin","python")));val match=categories.maxByOrNull{c->c.third.sumOf{word->(if(name.contains(word)) 3 else 0)+Regex(Regex.escape(word),RegexOption.IGNORE_CASE).findAll(sample).take(30).count()}}?.takeIf{c->c.third.any{name.contains(it)||sample.contains(it,true)}};return if(match!=null){if(arabic)match.first else match.second}else book.name.substringAfterLast('.').uppercase()}
  private data class BookEntry(val path:String,val name:String,val size:Long,val modified:Long)
  private data class Shelf(val id:String,val name:String,val paths:List<String>)
  private fun loadShelves(raw:String):List<Shelf> = try { val a=JSONArray(raw); List(a.length()) { i -> val o=a.getJSONObject(i);val p=o.getJSONArray("paths");Shelf(o.getString("id"),o.getString("name"),List(p.length()){p.getString(it)}) } } catch(e:Exception){emptyList()}
@@ -622,6 +639,11 @@ class MainActivity : ComponentActivity() {
    }
   } }
  }
+ private fun readSample(book:BookEntry):String=try{
+  val ext=book.name.substringAfterLast('.').lowercase()
+  if(ext=="pdf")"" else if(ext=="epub")java.util.zip.ZipFile(book.path).use{zip->zip.entries().asSequence().filter{!it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","htm","xhtml")}.take(8).joinToString(" "){entry->zip.getInputStream(entry).bufferedReader().use{r->val b=CharArray(12000);val n=r.read(b);if(n>0)android.text.Html.fromHtml(String(b,0,n),0).toString()else ""}}}
+  else File(book.path).bufferedReader().use{r->val b=CharArray(60000);val n=r.read(b);if(n>0)String(b,0,n)else ""}
+ }catch(e:Exception){""}
  private suspend fun searchContents(books:List<BookEntry>,query:String):Set<String>{
   val matches=mutableSetOf<String>()
   for(book in books){
