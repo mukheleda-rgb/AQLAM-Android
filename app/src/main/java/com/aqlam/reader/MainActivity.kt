@@ -92,8 +92,8 @@ class MainActivity : ComponentActivity() {
    var theme by remember { mutableIntStateOf(prefs.getInt("theme", 0).coerceIn(0,9)) }
    val colors = listOf(0xFF70D6B4,0xFF70B9FF,0xFFB89AFF,0xFFFF9966,0xFF50C878,0xFFFF8FA3,0xFFAAAAAA,0xFFFFC04D,0xFF9EE7FF,0xFFD4FF55).map { Color(it) }
    val names = listOf("Midnight Mint","Ocean Blue","Royal Purple","Sunset","Emerald","Rose","Graphite","Amber","Arctic","Neon")
-   val tabs = if(arabic) listOf("الرئيسية","المكتبة","الرفوف","الإعدادات") else listOf("Home","Library","Shelves","Settings")
-   val pager = rememberPagerState { 4 }
+   val tabs = if(arabic) listOf("الرئيسية","المكتبة","الرفوف","الإعدادات","اكتشاف") else listOf("Home","Library","Shelves","Settings","Discover")
+   val pager = rememberPagerState { 5 }
    val scope = rememberCoroutineScope()
    var books by remember { mutableStateOf(emptyList<BookEntry>()) }
    var busy by remember { mutableStateOf(false) }
@@ -148,6 +148,8 @@ class MainActivity : ComponentActivity() {
    var info by remember { mutableStateOf<BookEntry?>(null) }
    var removeShelf by remember { mutableStateOf<Shelf?>(null) }
    var effects by remember { mutableStateOf(prefs.getBoolean("effects",true)) }
+   var unified by remember { mutableStateOf(prefs.getBoolean("unified",false)) }
+   var coverSize by remember { mutableFloatStateOf(prefs.getFloat("coverSize",120f)) }
    var panoramic by remember { mutableStateOf(prefs.getBoolean("panoramic",false)) }
    var bgTarget by remember { mutableIntStateOf(0) }
    var bgRevision by remember { mutableIntStateOf(0) }
@@ -184,7 +186,7 @@ class MainActivity : ComponentActivity() {
       val wide = maxWidth >= 840.dp
       val short = maxHeight < 480.dp
       Row(Modifier.fillMaxSize()) {
-       if(wide) { NavigationRail { tabs.forEachIndexed { i, title -> NavigationRailItem(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={Text(listOf("⌂","▤","▥","⚙")[i])},label={Text(title)}) } } }
+       if(wide) { NavigationRail { tabs.forEachIndexed { i, title -> NavigationRailItem(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={Text(listOf("⌂","▤","▥","⚙","◎")[i])},label={Text(title)}) } } }
      Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment=Alignment.CenterHorizontally) {
       Box(contentAlignment=Alignment.Center) {
        val ink=MaterialTheme.colorScheme.primary
@@ -198,18 +200,22 @@ class MainActivity : ComponentActivity() {
       }
       HorizontalPager(state=pager,modifier=Modifier.weight(1f)) { page ->
        Box(Modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
-       val bg by produceState<Bitmap?>(null,page,bgRevision,panoramic) { value=withContext(Dispatchers.IO) { try { android.graphics.BitmapFactory.decodeFile(File(filesDir,"bg"+if(panoramic) 4 else page).path,android.graphics.BitmapFactory.Options().apply { inSampleSize=2 }) } catch(e:Exception){null} } }
-       bg?.let { bitmap -> if(panoramic) { val slice=remember(bitmap,page) { val w=(bitmap.width/4).coerceAtLeast(1);Bitmap.createBitmap(bitmap,(page*w).coerceAtMost(bitmap.width-w),0,w,bitmap.height) };Image(slice.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop) } else Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop);Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=dim))) }
+       val bg by produceState<Bitmap?>(null,page,bgRevision,panoramic,unified) { value=withContext(Dispatchers.IO) { try { android.graphics.BitmapFactory.decodeFile(File(filesDir,"bg"+if(panoramic) 6 else if(unified) 7 else page).path,android.graphics.BitmapFactory.Options().apply { inSampleSize=2 }) } catch(e:Exception){null} } }
+       bg?.let { bitmap -> if(panoramic) { val slice=remember(bitmap,page) { val w=(bitmap.width/5).coerceAtLeast(1);Bitmap.createBitmap(bitmap,(page*w).coerceAtMost(bitmap.width-w),0,w,bitmap.height) };Image(slice.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop) } else Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop);Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=dim))) }
        Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().fillMaxHeight().then(if(page==1 || page==2) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        if(page==3) {
+        if(page==4) { OnlineBooks(arabic,opacity,library){scan()} } else if(page==3) {
          Text(if(arabic) "تخصيص MIRA" else "MIRA customization",style=MaterialTheme.typography.headlineSmall)
          Row(verticalAlignment=Alignment.CenterVertically) { Text("العربية",Modifier.weight(1f)); Switch(arabic,{arabic=it;prefs.edit().putBoolean("arabic",it).apply()}) }
          Row(verticalAlignment=Alignment.CenterVertically) { Text(if(arabic) "الوضع الليلي" else "Dark mode",Modifier.weight(1f)); Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()}) }
+         Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic)"خلفية موحدة" else "Unified background",Modifier.weight(1f));Switch(unified,{unified=it;if(it)panoramic=false;prefs.edit().putBoolean("unified",it).putBoolean("panoramic",panoramic).apply()})}
+         TextButton(onClick={bgTarget=7;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic)"اختيار الخلفية الموحدة" else "Choose unified image")}
+         Text(if(arabic)"حجم الأغلفة" else "Cover size")
+         Slider(coverSize,{coverSize=it;prefs.edit().putFloat("coverSize",it).apply()},valueRange=90f..200f)
          Text(if(arabic) "شفافية البطاقات" else "Card opacity")
          Slider(value=opacity,onValueChange={opacity=it;prefs.edit().putFloat("opacity",it).apply()},valueRange=.15f..1f)
          Row(verticalAlignment=Alignment.CenterVertically) { Text(if(arabic) "تأثيرات العنوان والتبويبات" else "Title and tab effects",Modifier.weight(1f));Switch(effects,{effects=it;prefs.edit().putBoolean("effects",it).apply()}) }
-         Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic) "خلفية بانورامية" else "Panoramic background",Modifier.weight(1f));Switch(panoramic,{panoramic=it;prefs.edit().putBoolean("panoramic",it).apply()})}
-         TextButton(onClick={bgTarget=4;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "اختيار الصورة البانورامية" else "Choose panoramic image")}
+         Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic) "خلفية بانورامية" else "Panoramic background",Modifier.weight(1f));Switch(panoramic,{panoramic=it;if(it)unified=false;prefs.edit().putBoolean("panoramic",it).putBoolean("unified",unified).apply()})}
+         TextButton(onClick={bgTarget=6;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "اختيار الصورة البانورامية" else "Choose panoramic image")}
          tabs.forEachIndexed { i,label -> Row(verticalAlignment=Alignment.CenterVertically) { Text(label,Modifier.weight(1f));TextButton(onClick={bgTarget=i;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "صورة" else "Image")};TextButton(onClick={File(filesDir,"bg"+i).delete();bgRevision++}){Text(if(arabic) "إزالة" else "Remove")} } }
          Text(if(arabic) "تعتيم الخلفية" else "Background dim")
          Slider(dim,{dim=it;prefs.edit().putFloat("bgDim",it).apply()})
@@ -253,7 +259,7 @@ class MainActivity : ComponentActivity() {
             }
             val members=orderBooks(books.filter { it.path in shelf.paths },shelfSort,shelfDesc)
             if(members.isEmpty()) Text(if(arabic) "أضف كتباً من المكتبة" else "Add books from library")
-            LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)) { items(members,key={it.path}) { book -> BookTile(book, true, opacity, Modifier.width(120.dp),onLong={selected=book}){reader=book} } }
+            LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)) { items(members,key={it.path}) { book -> BookTile(book, true, opacity, Modifier.width(coverSize.dp),onLong={selected=book}){reader=book} } }
             HorizontalDivider(Modifier.padding(top=12.dp))
            }
           }
@@ -283,7 +289,7 @@ class MainActivity : ComponentActivity() {
 
          } }
          if(page==0) {
-          OnlineBooks(arabic,opacity,library){scan()}
+          OutlinedButton(onClick={scope.launch{pager.animateScrollToPage(4)}},modifier=Modifier.fillMaxWidth()){Text(if(arabic)"اكتشاف الكتب والبحث عبر الإنترنت" else "Discover and search online")}
           HorizontalDivider()
           Text(if(arabic) "مكتبتك • ${books.size} كتاب" else "Your library • ${books.size} books",style=MaterialTheme.typography.titleLarge)
           if(!allowed) Button(onClick={requestAccess()}){Text(if(arabic) "السماح بفحص الملفات" else "Allow file scanning")}
@@ -312,7 +318,7 @@ class MainActivity : ComponentActivity() {
             TextButton(onClick={moveShelf=true;bulkShelf=true}){Text(if(arabic)"نقل لرف" else "Move to shelf")}
            }
           }
-          if(grid) LazyVerticalGrid(columns=GridCells.Adaptive(120.dp),modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+          if(grid) LazyVerticalGrid(columns=GridCells.Adaptive(coverSize.dp),modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
            item(span={GridItemSpan(maxLineSpan)}) { header() }
            items(sorted,key={it.path}) { book -> Box { BookTile(book,true,opacity,Modifier.fillMaxWidth(),onLong={if(selection.isEmpty())selected=book else selection=selection+book.path}){if(selection.isEmpty())reader=book else selection=if(book.path in selection)selection-book.path else selection+book.path};if(selection.isNotEmpty()) Checkbox(checked=book.path in selection,onCheckedChange={selection=if(it)selection+book.path else selection-book.path},modifier=Modifier.align(Alignment.TopEnd)) } }
           } else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
