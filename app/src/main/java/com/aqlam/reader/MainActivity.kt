@@ -135,6 +135,13 @@ class MainActivity : ComponentActivity() {
    var recent by remember { mutableStateOf(loadPaths(prefs.getString("recent","[]") ?: "[]")) }
    var favoriteShelf by remember { mutableStateOf(prefs.getString("favoriteShelf","") ?: "") }
    LaunchedEffect(reader?.path) { reader?.let { book -> recent=(listOf(book.path)+recent.filterNot { it==book.path }).take(100);prefs.edit().putString("recent",JSONArray(recent).toString()).apply() } }
+   var selection by remember { mutableStateOf(emptySet<String>()) }
+   var pickerShelf by remember { mutableStateOf<Shelf?>(null) }
+   var bulkShelf by remember { mutableStateOf(false) }
+   var moveShelf by remember { mutableStateOf(false) }
+   var deleteBooks by remember { mutableStateOf(false) }
+   var operationMessage by remember { mutableStateOf("") }
+   var autoShelves by remember { mutableStateOf(prefs.getBoolean("autoShelves",false)) }
    var addToShelf by remember { mutableStateOf<BookEntry?>(null) }
    var editShelf by remember { mutableStateOf<Shelf?>(null) }
    var shelfName by remember { mutableStateOf("") }
@@ -170,7 +177,7 @@ class MainActivity : ComponentActivity() {
     var goingBack by remember { mutableStateOf(false) }
     var exitDialog by remember { mutableStateOf(false) }
     LaunchedEffect(pager.settledPage) { val now=pager.settledPage;if(now!=lastTab){if(!goingBack)previousTabs=previousTabs+lastTab;lastTab=now;goingBack=false} }
-    BackHandler { if(reader!=null)reader=null else if(previousTabs.isNotEmpty()){val target=previousTabs.last();previousTabs=previousTabs.dropLast(1);goingBack=true;scope.launch{pager.scrollToPage(target)}} else if(pager.currentPage!=0){goingBack=true;scope.launch{pager.scrollToPage(0)}} else exitDialog=true }
+    BackHandler { if(reader!=null)reader=null else if(selection.isNotEmpty())selection=emptySet() else if(previousTabs.isNotEmpty()){val target=previousTabs.last();previousTabs=previousTabs.dropLast(1);goingBack=true;scope.launch{pager.scrollToPage(target)}} else if(pager.currentPage!=0){goingBack=true;scope.launch{pager.scrollToPage(0)}} else exitDialog=true }
     if(exitDialog) AlertDialog(onDismissRequest={exitDialog=false},title={Text(if(arabic)"خروج من أقلام؟" else "Exit AQLAM?")},confirmButton={TextButton(onClick={finish()}){Text(if(arabic)"خروج" else "Exit")}},dismissButton={TextButton(onClick={exitDialog=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
     if(reader!=null) { ReaderScreen(reader!!,arabic){reader=null} } else Scaffold { padding ->
      BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
@@ -212,29 +219,39 @@ class MainActivity : ComponentActivity() {
          Box { Button(onClick={expanded=true}) { Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(18.dp).background(colors[theme])); Spacer(Modifier.width(8.dp)); Text(names[theme]) } }; DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) { names.forEachIndexed { i,n -> DropdownMenuItem(text={Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(22.dp).background(colors[i])); Spacer(Modifier.width(12.dp)); Text(n) }},onClick={theme=i;expanded=false;prefs.edit().putInt("theme",i).apply()}) } } }
         } else if(page==2) {
          Button(onClick={shelfName="";editShelf=Shelf(UUID.randomUUID().toString(),"",emptyList())}) { Text(if(arabic) "إنشاء رف جديد" else "Create shelf") }
+         Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic)"رفوف تلقائية" else "Automatic shelves",Modifier.weight(1f));Switch(autoShelves,{autoShelves=it;prefs.edit().putBoolean("autoShelves",it).apply()})}
+         val automatic=remember(books,arabic,autoShelves){if(autoShelves) books.groupBy{classify(it,arabic)}.map{(name,members)->Shelf("auto:"+name,name,members.map{it.path})}.sortedBy{it.name} else emptyList()}
          val shelfState=rememberLazyListState()
          LazyColumn(Modifier.weight(1f),state=shelfState,verticalArrangement=Arrangement.spacedBy(16.dp)) {
-          items(shelves,key={it.id}) { shelf ->
+          items(shelves+automatic,key={it.id}) { shelf ->
            var drag by remember { mutableFloatStateOf(0f) }
            Column(Modifier.zIndex(if(drag!=0f) 1f else 0f).graphicsLayer { translationY=drag }) {
             Row(verticalAlignment=Alignment.CenterVertically) {
              Text(shelf.name,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-             Text("↕",Modifier.pointerInput(shelf.id,shelves) { detectDragGesturesAfterLongPress(onDragStart={drag=0f},onDragCancel={drag=0f},onDragEnd={
+             if(!shelf.id.startsWith("auto:")) Text("↕",Modifier.pointerInput(shelf.id,shelves) { detectDragGesturesAfterLongPress(onDragStart={drag=0f},onDragCancel={drag=0f},onDragEnd={
               val from=shelves.indexOfFirst { it.id==shelf.id }
               val current=shelfState.layoutInfo.visibleItemsInfo.firstOrNull { it.key==shelf.id }
               val center=(current?.let { it.offset+it.size/2 } ?: 0)+drag
-              val to=shelfState.layoutInfo.visibleItemsInfo.minByOrNull { abs(it.offset+it.size/2-center) }?.index ?: from
+              val to=(shelfState.layoutInfo.visibleItemsInfo.minByOrNull { abs(it.offset+it.size/2-center) }?.index ?: from).coerceIn(0,shelves.lastIndex.coerceAtLeast(0))
               if(from>=0 && from!=to) saveShelves(shelves.toMutableList().apply { add(to,removeAt(from)) })
               drag=0f
              }) { change,amount -> change.consume();drag+=amount.y } }.sizeIn(minWidth=56.dp,minHeight=56.dp).padding(16.dp),fontSize=26.sp)
              var options by remember { mutableStateOf(false) }
-             Box { TextButton(onClick={options=true},modifier=Modifier.sizeIn(minWidth=56.dp,minHeight=56.dp)) { Text("⋮",fontSize=28.sp) }; DropdownMenu(options,{options=false}) {
+             if(!shelf.id.startsWith("auto:")) Box { TextButton(onClick={options=true},modifier=Modifier.sizeIn(minWidth=56.dp,minHeight=56.dp)) { Text("⋮",fontSize=28.sp) }; DropdownMenu(options,{options=false}) {
+              DropdownMenuItem(text={Text(if(arabic)"إضافة كتب" else "Add books")},onClick={options=false;pickerShelf=shelf})
               DropdownMenuItem(text={Text(if(favoriteShelf==shelf.id) { if(arabic) "إلغاء الرف المفضل" else "Unpin shelf" } else { if(arabic) "تعيين رف مفضل" else "Favorite shelf" })},onClick={options=false;favoriteShelf=if(favoriteShelf==shelf.id) "" else shelf.id;prefs.edit().putString("favoriteShelf",favoriteShelf).apply()})
               DropdownMenuItem(text={Text(if(arabic) "إعادة تسمية" else "Rename")},onClick={options=false;shelfName=shelf.name;editShelf=shelf})
               DropdownMenuItem(text={Text(if(arabic) "حذف الرف" else "Delete shelf")},onClick={options=false;removeShelf=shelf})
              } }
             }
-            val members=books.filter { it.path in shelf.paths }
+            var shelfSort by remember(shelf.id){mutableIntStateOf(prefs.getInt("sort:"+shelf.id,0))}
+            var shelfDesc by remember(shelf.id){mutableStateOf(prefs.getBoolean("desc:"+shelf.id,false))}
+            Row(verticalAlignment=Alignment.CenterVertically){
+             if(!shelf.id.startsWith("auto:")) TextButton(onClick={pickerShelf=shelf}){Text(if(arabic)"+ كتب" else "+ Books")}
+             SortChoice(arabic,shelfSort){shelfSort=it;prefs.edit().putInt("sort:"+shelf.id,it).apply()}
+             TextButton(onClick={shelfDesc=!shelfDesc;prefs.edit().putBoolean("desc:"+shelf.id,shelfDesc).apply()}){Text(if(shelfDesc)"↓" else "↑")}
+            }
+            val members=orderBooks(books.filter { it.path in shelf.paths },shelfSort,shelfDesc)
             if(members.isEmpty()) Text(if(arabic) "أضف كتباً من المكتبة" else "Add books from library")
             LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)) { items(members,key={it.path}) { book -> BookTile(book, true, opacity, Modifier.width(120.dp),onLong={selected=book}){reader=book} } }
             HorizontalDivider(Modifier.padding(top=12.dp))
@@ -282,12 +299,25 @@ class MainActivity : ComponentActivity() {
           val pinned=shelves.firstOrNull { it.id==favoriteShelf }
           HomeRow((if(arabic) "الرف المفضل" else "Favorite shelf")+(pinned?.let { " • "+it.name } ?: ""),pinned?.paths?.mapNotNull { byPath[it] } ?: emptyList(),opacity,arabic,{reader=it},{selected=it})
          } else {
+          if(selection.isNotEmpty()){
+           Text((if(arabic)"المحدد: " else "Selected: ")+selection.size)
+           Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            TextButton(onClick={selection=sorted.map{it.path}.toSet()}){Text(if(arabic)"الكل" else "All")}
+            TextButton(onClick={selection=emptySet()}){Text(if(arabic)"إلغاء" else "Cancel")}
+            TextButton(onClick={deleteBooks=true}){Text(if(arabic)"حذف" else "Delete")}
+           }
+           Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            TextButton(onClick={favorites=favorites+selection;prefs.edit().putStringSet("favorites",favorites).apply();selection=emptySet()}){Text(if(arabic)"مفضلة" else "Favorite")}
+            TextButton(onClick={moveShelf=false;bulkShelf=true}){Text(if(arabic)"إضافة لرف" else "Add to shelf")}
+            TextButton(onClick={moveShelf=true;bulkShelf=true}){Text(if(arabic)"نقل لرف" else "Move to shelf")}
+           }
+          }
           if(grid) LazyVerticalGrid(columns=GridCells.Adaptive(120.dp),modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
            item(span={GridItemSpan(maxLineSpan)}) { header() }
-           items(sorted,key={it.path}) { book -> BookTile(book,true,opacity,Modifier.fillMaxWidth(),onLong={selected=book}){reader=book} }
+           items(sorted,key={it.path}) { book -> Box { BookTile(book,true,opacity,Modifier.fillMaxWidth(),onLong={if(selection.isEmpty())selected=book else selection=selection+book.path}){if(selection.isEmpty())reader=book else selection=if(book.path in selection)selection-book.path else selection+book.path};if(selection.isNotEmpty()) Checkbox(checked=book.path in selection,onCheckedChange={selection=if(it)selection+book.path else selection-book.path},modifier=Modifier.align(Alignment.TopEnd)) } }
           } else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
            item { header() }
-           items(sorted,key={it.path}) { book -> BookTile(book,false,opacity,Modifier.fillMaxWidth(),onLong={selected=book}){reader=book} }
+           items(sorted,key={it.path}) { book -> Box { BookTile(book,false,opacity,Modifier.fillMaxWidth(),onLong={if(selection.isEmpty())selected=book else selection=selection+book.path}){if(selection.isEmpty())reader=book else selection=if(book.path in selection)selection-book.path else selection+book.path};if(selection.isNotEmpty()) Checkbox(checked=book.path in selection,onCheckedChange={selection=if(it)selection+book.path else selection-book.path},modifier=Modifier.align(Alignment.TopEnd)) } }
           }
          }
         }
@@ -299,11 +329,27 @@ class MainActivity : ComponentActivity() {
      }
     }
     selected?.let { book -> AlertDialog(onDismissRequest={selected=null},title={Text(book.name)},text={Column {
+     TextButton(onClick={selected=null;selection=setOf(book.path);scope.launch{pager.animateScrollToPage(1)}}){Text(if(arabic)"تحديد" else "Select")}
      TextButton(onClick={selected=null;reader=book}) { Text(if(arabic) "فتح الكتاب" else "Open book") }
      TextButton(onClick={favorites=if(book.path in favorites) favorites-book.path else favorites+book.path;prefs.edit().putStringSet("favorites",favorites).apply();selected=null}) { Text(if(book.path in favorites) { if(arabic) "إزالة من المفضلة" else "Remove favorite" } else { if(arabic) "إضافة للمفضلة" else "Add favorite" }) }
      TextButton(onClick={selected=null;addToShelf=book}) { Text(if(arabic) "إضافة أو إزالة من رف" else "Manage shelves") }
      TextButton(onClick={selected=null;info=book}) { Text(if(arabic) "معلومات الملف" else "File information") }
     }},confirmButton={TextButton(onClick={selected=null}) { Text(if(arabic) "إغلاق" else "Close") }}) }
+    pickerShelf?.let { shelf ->
+     var chosen by remember(shelf.id){mutableStateOf(shelf.paths.toSet())}
+     var search by remember {mutableStateOf("")}
+     var order by remember {mutableIntStateOf(0)}
+     AlertDialog(onDismissRequest={pickerShelf=null},title={Text(if(arabic)"اختيار كتب للرف" else "Choose shelf books")},text={Column {
+      OutlinedTextField(search,{search=it},singleLine=true,label={Text(if(arabic)"بحث" else "Search")})
+      SortChoice(arabic,order){order=it}
+      val candidates=orderBooks(books.filter{it.name.contains(search,true)},order,false)
+      TextButton(onClick={chosen=chosen+candidates.map{it.path}}){Text(if(arabic)"تحديد الكل" else "Select all")}
+      LazyColumn(Modifier.heightIn(max=320.dp)){items(candidates,key={it.path}){book->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(book.path in chosen,{chosen=if(it)chosen+book.path else chosen-book.path});Text(book.name,Modifier.weight(1f),maxLines=2)}}}
+     }},confirmButton={TextButton(onClick={saveShelves(shelves.map{if(it.id==shelf.id)it.copy(paths=chosen.toList()) else it});pickerShelf=null}){Text(if(arabic)"حفظ" else "Save")}},dismissButton={TextButton(onClick={pickerShelf=null}){Text(if(arabic)"إلغاء" else "Cancel")}})
+    }
+    if(bulkShelf) AlertDialog(onDismissRequest={bulkShelf=false},title={Text(if(arabic)"اختيار الرف" else "Choose shelf")},text={Column(Modifier.verticalScroll(rememberScrollState())){if(shelves.isEmpty())Text(if(arabic)"أنشئ رفاً أولاً" else "Create a shelf first");shelves.forEach{shelf->TextButton(onClick={saveShelves(shelves.map{if(it.id==shelf.id)it.copy(paths=(it.paths+selection).distinct()) else if(moveShelf)it.copy(paths=it.paths.filterNot{p->p in selection}) else it});selection=emptySet();bulkShelf=false}){Text(shelf.name)}}}},confirmButton={TextButton(onClick={bulkShelf=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
+    if(deleteBooks) AlertDialog(onDismissRequest={deleteBooks=false},title={Text(if(arabic)"حذف الملفات نهائياً من الجهاز؟" else "Permanently delete files from device?")},text={Text(selection.size.toString())},confirmButton={TextButton(onClick={val targets=selection.toList();deleteBooks=false;scope.launch{val deleted=withContext(Dispatchers.IO){targets.filter{try{File(it).delete()}catch(e:Exception){false}}.toSet()};favorites=favorites-deleted;prefs.edit().putStringSet("favorites",favorites).apply();saveShelves(shelves.map{it.copy(paths=it.paths.filterNot{p->p in deleted})});selection=emptySet();operationMessage=if(arabic)"تم حذف ${deleted.size} • تعذر حذف ${targets.size-deleted.size}" else "Deleted ${deleted.size} • Failed ${targets.size-deleted.size}";scan()}}){Text(if(arabic)"حذف نهائي" else "Delete permanently")}},dismissButton={TextButton(onClick={deleteBooks=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
+    if(operationMessage.isNotEmpty()) AlertDialog(onDismissRequest={operationMessage=""},text={Text(operationMessage)},confirmButton={TextButton(onClick={operationMessage=""}){Text("OK")}})
     addToShelf?.let { book -> AlertDialog(onDismissRequest={addToShelf=null},title={Text(if(arabic) "اختيار الرفوف" else "Choose shelves")},text={Column(Modifier.verticalScroll(rememberScrollState())) {
      shelves.forEach { shelf -> Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked=book.path in shelf.paths,onCheckedChange={ checked -> saveShelves(shelves.map { if(it.id==shelf.id) it.copy(paths=if(checked) (it.paths+book.path).distinct() else it.paths-book.path) else it }) });Text(shelf.name) } }
      if(shelves.isEmpty()) Text(if(arabic) "أنشئ رفاً أولاً" else "Create a shelf first")
@@ -403,6 +449,9 @@ class MainActivity : ComponentActivity() {
    TextButton(onClick={try { if(book.url.startsWith("https://")) startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(book.url))) } catch(e:Exception){} }){Text(if(arabic) "المصدر" else "Source")}
   }},dismissButton={TextButton(enabled=!downloading,onClick={selected=null}){Text(if(arabic) "إغلاق" else "Close")}}) }
  }
+ private fun orderBooks(books:List<BookEntry>,sort:Int,desc:Boolean):List<BookEntry>{val ordered=when(sort){1->books.sortedBy{it.modified};2->books.sortedBy{it.size};else->books.sortedBy{it.name.lowercase()}};return if(desc)ordered.asReversed() else ordered}
+ @Composable private fun SortChoice(arabic:Boolean,sort:Int,change:(Int)->Unit){var open by remember{mutableStateOf(false)};val labels=if(arabic)listOf("الاسم","التاريخ","الحجم")else listOf("Name","Date","Size");Box{TextButton(onClick={open=true}){Text(labels[sort.coerceIn(0,2)])};DropdownMenu(open,{open=false}){labels.forEachIndexed{i,label->DropdownMenuItem(text={Text(label)},onClick={change(i);open=false})}}}}
+ private fun classify(book:BookEntry,arabic:Boolean):String{val name=(book.name+" "+File(book.path).parentFile?.name.orEmpty()).lowercase();val categories=listOf(Triple("الهندسة","Engineering",listOf("هندسة","engineering","mechanical","نفط","petroleum")),Triple("الدين","Religion",listOf("قرآن","قران","تفسير","حديث","islam","quran")),Triple("الروايات","Fiction",listOf("رواية","روايات","novel","fiction")),Triple("التاريخ","History",listOf("تاريخ","history")),Triple("العلوم","Science",listOf("علوم","فيزياء","كيمياء","science","physics","chemistry")),Triple("التقنية","Technology",listOf("برمجة","programming","computer","kotlin","python")));val match=categories.firstOrNull{c->c.third.any{name.contains(it)}};return if(match!=null){if(arabic)match.first else match.second}else book.name.substringAfterLast('.').uppercase()}
  private data class BookEntry(val path:String,val name:String,val size:Long,val modified:Long)
  private data class Shelf(val id:String,val name:String,val paths:List<String>)
  private fun loadShelves(raw:String):List<Shelf> = try { val a=JSONArray(raw); List(a.length()) { i -> val o=a.getJSONObject(i);val p=o.getJSONArray("paths");Shelf(o.getString("id"),o.getString("name"),List(p.length()){p.getString(it)}) } } catch(e:Exception){emptyList()}
