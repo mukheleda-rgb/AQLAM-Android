@@ -533,7 +533,7 @@ class MainActivity : ComponentActivity() {
     kotlinx.coroutines.delay(60000)
     if(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){
      val day=java.time.LocalDate.now().toString()
-     stats.edit().putInt(day,stats.getInt(day,0)+1).apply()
+     stats.edit().putInt(day,stats.getInt(day,0)+1).apply();ReadingWidget.refresh(this@MainActivity)
     }
    }
   }
@@ -666,7 +666,7 @@ class MainActivity : ComponentActivity() {
    }
    Text((if(arabic)"الهدف اليومي بالدقائق: " else "Daily goal in minutes: ")+goal)
    LinearProgressIndicator(progress={ (daily.toFloat()/goal).coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
-   Slider(goal.toFloat(),{goal=it.toInt();stats.edit().putInt("goal",goal).apply()},valueRange=5f..120f,steps=22)
+   Slider(goal.toFloat(),{goal=it.toInt();stats.edit().putInt("goal",goal).apply();ReadingWidget.refresh(this@MainActivity)},valueRange=5f..120f,steps=22)
   }}
  }
  private fun readSample(book:BookEntry):String=try{
