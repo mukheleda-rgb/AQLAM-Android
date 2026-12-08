@@ -1,6 +1,10 @@
 package com.aqlam.reader
 
 import android.os.Bundle
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.Canvas
@@ -150,17 +154,24 @@ class MainActivity : ComponentActivity() {
    }
    val pulse=rememberInfiniteTransition(label="title")
    val phase by pulse.animateFloat(0f,1f,infiniteRepeatable(tween(2200),RepeatMode.Reverse),label="phase")
-   val sorted = remember(books,sort,descending) {
+   var formats by remember { mutableStateOf(prefs.getStringSet("formats",setOf("pdf","epub","txt"))?.toSet() ?: setOf("pdf","epub","txt")) }
+   val sorted = remember(books,sort,descending,formats) {
     val list = when(sort) {
      1 -> books.sortedWith(compareBy<BookEntry> { it.modified }.thenBy { it.name.lowercase() })
      2 -> books.sortedWith(compareBy<BookEntry> { it.size }.thenBy { it.name.lowercase() })
      else -> books.sortedBy { it.name.lowercase() }
     }
-    if(descending) list.asReversed() else list
+    (if(descending) list.asReversed() else list).filter { it.name.substringAfterLast(".").lowercase() in formats }
    }
    MaterialTheme(colorScheme = if(dark) darkColorScheme(primary=colors[theme]) else lightColorScheme(primary=colors[theme])) {
     CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-    BackHandler(reader!=null) { reader=null }
+    var previousTabs by remember { mutableStateOf(emptyList<Int>()) }
+    var lastTab by remember { mutableIntStateOf(pager.currentPage) }
+    var goingBack by remember { mutableStateOf(false) }
+    var exitDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(pager.settledPage) { val now=pager.settledPage;if(now!=lastTab){if(!goingBack)previousTabs=previousTabs+lastTab;lastTab=now;goingBack=false} }
+    BackHandler { if(reader!=null)reader=null else if(previousTabs.isNotEmpty()){val target=previousTabs.last();previousTabs=previousTabs.dropLast(1);goingBack=true;scope.launch{pager.scrollToPage(target)}} else if(pager.currentPage!=0){goingBack=true;scope.launch{pager.scrollToPage(0)}} else exitDialog=true }
+    if(exitDialog) AlertDialog(onDismissRequest={exitDialog=false},title={Text(if(arabic)"خروج من أقلام؟" else "Exit AQLAM?")},confirmButton={TextButton(onClick={finish()}){Text(if(arabic)"خروج" else "Exit")}},dismissButton={TextButton(onClick={exitDialog=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
     if(reader!=null) { ReaderScreen(reader!!,arabic){reader=null} } else Scaffold { padding ->
      BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
       val wide = maxWidth >= 840.dp
@@ -170,11 +181,9 @@ class MainActivity : ComponentActivity() {
      Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment=Alignment.CenterHorizontally) {
       Box(contentAlignment=Alignment.Center) {
        val ink=MaterialTheme.colorScheme.primary
-       if(effects) Canvas(Modifier.width(220.dp).height(if(short) 36.dp else 58.dp)) {
-        for(i in 0..6) { val y=size.height*(.18f+i*.1f);drawLine(ink.copy(alpha=.12f),Offset(0f,y),Offset(size.width,y),1f) }
-        drawLine(ink.copy(alpha=.7f),Offset(size.width*phase,0f),Offset(size.width*phase-18f,size.height),3f)
-       }
-       Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.headlineLarge.copy(brush=Brush.horizontalGradient(listOf(ink,Color(0xFFD5A95C),ink),startX=if(effects) phase*100f-100f else 0f,endX=if(effects) phase*100f+180f else 200f)))
+       Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,color=ink.copy(alpha=.2f),modifier=Modifier.graphicsLayer{translationY=if(effects) 3f+phase*3f else 0f})
+       Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,color=ink)
+       if(effects) Canvas(Modifier.width(180.dp).height(48.dp)){val y=size.height*.92f;drawLine(ink.copy(alpha=.8f),Offset(size.width*(.5f-.45f*phase),y),Offset(size.width*(.5f+.45f*phase),y),2f)}
       }
       Text("by MOKHALAD", fontSize=12.sp)
       if(!wide) TabRow(selectedTabIndex=pager.currentPage) {
@@ -241,6 +250,7 @@ class MainActivity : ComponentActivity() {
          if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
 
 
+          Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("pdf","epub","txt").forEach { ext -> FilterChip(selected=ext in formats,onClick={formats=if(ext in formats)formats-ext else formats+ext;prefs.edit().putStringSet("formats",formats).apply()},label={Text(ext.uppercase())}) }}
           val labels = if(arabic) listOf("الاسم","التاريخ","الحجم") else listOf("Name","Date","Size")
           Row(verticalAlignment=Alignment.CenterVertically) {
            Box {
@@ -332,15 +342,15 @@ class MainActivity : ComponentActivity() {
  @Composable private fun LibraryBanner(books:List<BookEntry>,arabic:Boolean,opacity:Float,bg:Bitmap?) {
   val base=remember(bg){if(bg!=null) Color(bg.getPixel(bg.width/2,bg.height/2)) else Color(0xFF173C3A)}
   val motion=rememberInfiniteTransition(label="covers")
-  val shift by motion.animateFloat(-12f,12f,infiniteRepeatable(tween(2500),RepeatMode.Reverse),label="shift")
+  val shift by motion.animateFloat(0f,1f,infiniteRepeatable(tween(4500,easing=LinearEasing),RepeatMode.Restart),label="shift")
   var start by remember { mutableIntStateOf(0) }
   LaunchedEffect(books.size){while(books.isNotEmpty()){kotlinx.coroutines.delay(4000);start=(start+1)%books.size}}
   Box(Modifier.fillMaxWidth().height(145.dp).clip(RoundedCornerShape(18.dp)).background(Brush.horizontalGradient(listOf(base,MaterialTheme.colorScheme.surfaceVariant))).clipToBounds()) {
    Canvas(Modifier.fillMaxSize()){for(i in 0..9)drawLine(Color.White.copy(alpha=.08f),Offset(0f,i*size.height/8),Offset(size.width,i*size.height/8-50f),2f)}
    Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically){
     Box(Modifier.fillMaxWidth(.3f).fillMaxHeight().clipToBounds(),contentAlignment=Alignment.Center){
-     books.take(3).indices.forEach { i -> val book=books[(start+i)%books.size];val cover by produceState<Bitmap?>(null,book.path){value=withContext(Dispatchers.IO){if(book.name.endsWith(".pdf",true))pdfPage(book.path,0,180).first else epubCover(book.path)}}
-      Cover(book,cover,Modifier.width(56.dp).height(84.dp).graphicsLayer { rotationZ=30f;translationX=shift+(i-1)*19f;translationY=(i-1)*14f })
+     books.take(6).indices.forEach { i -> val book=books[(start+i)%books.size];val cover by produceState<Bitmap?>(null,book.path){value=withContext(Dispatchers.IO){if(book.name.endsWith(".pdf",true))pdfPage(book.path,0,180).first else epubCover(book.path)}}
+      Cover(book,cover,Modifier.width(56.dp).height(84.dp).graphicsLayer { rotationZ=30f;translationX=if(i%2==0) -18f else 18f;translationY=((i*65f-shift*390f+390f)%390f)-195f })
      }
     }
     Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){val label=if(arabic)"مكتبة أقلام" else "AQLAM Library";Text(label,fontSize=25.sp,fontWeight=FontWeight.Bold);Text(label,fontSize=25.sp,modifier=Modifier.graphicsLayer{scaleY=-1f;alpha=.19f});Text("${books.size}",style=MaterialTheme.typography.bodySmall)}
@@ -443,10 +453,10 @@ class MainActivity : ComponentActivity() {
     if(markMode) Text(if(arabic) "المس السطر لتحديده" else "Tap the reading position")
     val body: @Composable (Int)->Unit = { index ->
      val offset=abs(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(0f,1f)
-     Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode){detectTapGestures(onTap={if(markMode)saveMark(index,it.y/size.height)},onDoubleTap={zoom=if(zoom>1f)1f else 2.5f;pan=Offset.Zero})}.pointerInput(index){detectTransformGestures { _,delta,factor,_ -> if(factor!=1f || zoom>1f){zoom=(zoom*factor).coerceIn(1f,5f);pan=if(zoom==1f)Offset.Zero else pan+delta} }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX} },contentAlignment=Alignment.Center) {
+     Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode){detectTapGestures(onTap={if(markMode)saveMark(index,it.y/size.height)},onDoubleTap={zoom=if(zoom>1f)1f else 2.5f;pan=Offset.Zero})}.pointerInput(index){awaitEachGesture { awaitFirstDown(requireUnconsumed=false);do { val event=awaitPointerEvent();val fingers=event.changes.count{it.pressed};if(fingers>=2 || zoom>1f){val factor=event.calculateZoom();val delta=event.calculatePan();zoom=(zoom*factor).coerceIn(1f,5f);pan=if(zoom==1f)Offset.Zero else pan+delta;event.changes.forEach{it.consume()}} } while(event.changes.any{it.pressed}) }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX} },contentAlignment=Alignment.Center) {
       Box(Modifier.fillMaxSize().graphicsLayer { scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y }) {
       if(pdf) { val bmp by produceState<Bitmap?>(null,book.path,index){value=withContext(Dispatchers.IO){pdfPage(book.path,index,1200).first}};if(bmp!=null) Image(bmp!!.asImageBitmap(),book.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) else CircularProgressIndicator() }
-      else Text(chunks[index],Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),style=MaterialTheme.typography.bodyLarge)
+      else Text(chunks[index],Modifier.fillMaxSize().then(if(vertical) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(12.dp),style=MaterialTheme.typography.bodyLarge)
       Canvas(Modifier.fillMaxSize()){markers.filter{it.substringBefore(":")==index.toString()}.forEach{m->val y=(m.substringAfter(":").toFloatOrNull() ?: 0f)*size.height;drawLine(Color(0xFFFFC04D).copy(alpha=.65f),Offset(0f,y),Offset(size.width,y),8f)}}
       }
      }
