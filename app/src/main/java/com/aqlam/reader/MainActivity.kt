@@ -484,6 +484,7 @@ class MainActivity : ComponentActivity() {
   var results by remember { mutableStateOf(emptyList<OnlineBook>()) }
   var selected by remember { mutableStateOf<OnlineBook?>(null) }
   var downloading by remember { mutableStateOf(false) }
+  var downloadProgress by remember { mutableFloatStateOf(-1f) }
   var status by remember { mutableStateOf("") }
   val scope=rememberCoroutineScope()
   LaunchedEffect(submitted,mode,revision) {
@@ -507,9 +508,9 @@ class MainActivity : ComponentActivity() {
     }
    }
   } }
-  selected?.let { book -> AlertDialog(onDismissRequest={if(!downloading)selected=null},title={Text(book.title)},text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){Text(book.author);Text(book.date);Text(book.description.ifBlank { if(arabic) "لا يتوفر وصف من المصدر" else "No description available" });Text(status);if(downloading) LinearProgressIndicator()}},confirmButton={Column {
-   if(book.download.startsWith("https://")) TextButton(enabled=!downloading,onClick={downloading=true;scope.launch {
-    val ok=withContext(Dispatchers.IO){ val temp=File(library,UUID.randomUUID().toString()+".part");try { val c=java.net.URL(book.download).openConnection();c.connectTimeout=15000;c.readTimeout=30000;c.getInputStream().use { input -> temp.outputStream().use { input.copyTo(it) } };val name=book.title.replace(Regex("[^\\p{L}\\p{N} ._-]"),"_").take(100).ifBlank{"book"};val target=File(library,name+".epub");if(target.exists()) false else temp.renameTo(target) } catch(e:Exception){false} finally {temp.delete()} }
+  selected?.let { book -> AlertDialog(onDismissRequest={if(!downloading)selected=null},title={Text(book.title)},text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){Text(book.author);Text(book.date);Text(book.description.ifBlank { if(arabic) "لا يتوفر وصف من المصدر" else "No description available" });Text(status);if(downloading){if(downloadProgress<0f)LinearProgressIndicator()else{LinearProgressIndicator(progress={downloadProgress});Text((downloadProgress*100).toInt().toString()+"%")}}}},confirmButton={Column {
+   if(book.download.startsWith("https://")) TextButton(enabled=!downloading,onClick={downloading=true;downloadProgress=-1f;scope.launch {
+    val ok=withContext(Dispatchers.IO){ val temp=File(library,UUID.randomUUID().toString()+".part");try { val c=java.net.URL(book.download).openConnection();c.connectTimeout=15000;c.readTimeout=30000;c.getInputStream().use { input -> temp.outputStream().use { val buffer=ByteArray(65536);var received=0L;val length=c.contentLengthLong;while(true){coroutineContext.ensureActive();val n=input.read(buffer);if(n<0)break;it.write(buffer,0,n);received+=n;if(length>0)withContext(Dispatchers.Main){downloadProgress=(received.toFloat()/length).coerceIn(0f,1f)}} } };val name=book.title.replace(Regex("[^\\p{L}\\p{N} ._-]"),"_").take(100).ifBlank{"book"};val target=File(library,name+".epub");if(target.exists()) false else temp.renameTo(target) } catch(e:Exception){false} finally {temp.delete()} }
     downloading=false;status=if(ok){onDownloaded();if(arabic) "تم التحميل" else "Downloaded"}else if(arabic) "تعذر التحميل أو الملف موجود" else "Download failed or already exists"
    }}){Text(if(arabic) "تحميل EPUB" else "Download EPUB")}
    TextButton(onClick={try { if(book.url.startsWith("https://")) startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(book.url))) } catch(e:Exception){} }){Text(if(arabic) "المصدر" else "Source")}
@@ -597,11 +598,16 @@ class MainActivity : ComponentActivity() {
     var markMode by remember { mutableStateOf(false) }
     val readerScope=rememberCoroutineScope()
     var searchOpen by remember { mutableStateOf(false) }
+    var toolsOpen by remember{mutableStateOf(false)}
+    var highlight by remember(book.path){mutableStateOf(prefs.getString("highlight:"+book.path,"") ?: "")}
+    var highlightOpen by remember{mutableStateOf(false)}
     var query by remember { mutableStateOf("") }
     var noteOpen by remember { mutableStateOf(false) }
     var note by remember(state.currentPage){mutableStateOf(prefs.getString("note:"+book.path+":"+state.currentPage,"") ?: "")}
     var markColor by remember { mutableIntStateOf(prefs.getInt("markColor",0).coerceIn(0,3)) }
     val markColors=listOf(Color(0xFFFFC04D),Color(0xFF70D6B4),Color(0xFFFF8CB4),Color(0xFF70B9FF))
+    if(toolsOpen) BookTools(arabic,book.name,chunks[state.currentPage.coerceIn(0,chunks.lastIndex)],{toolsOpen=false})
+    if(highlightOpen)AlertDialog(onDismissRequest={highlightOpen=false},title={Text(if(arabic)"تظليل عبارة" else "Highlight phrase")},text={OutlinedTextField(highlight,{highlight=it})},confirmButton={TextButton(onClick={prefs.edit().putString("highlight:"+book.path,highlight).apply();highlightOpen=false}){Text(if(arabic)"حفظ" else "Save")}})
     if(searchOpen)AlertDialog(onDismissRequest={searchOpen=false},title={Text(if(arabic)"بحث في الكتاب" else "Search book")},text={Column{
      OutlinedTextField(query,{query=it},singleLine=true,label={Text(if(arabic)"كلمة البحث" else "Search term")})
      val matches=remember(query,chunks){if(query.isBlank())emptyList() else chunks.indices.filter{chunks[it].contains(query,true)}}
@@ -615,14 +621,14 @@ class MainActivity : ComponentActivity() {
      TextButton(onClick={markColor=(markColor+1)%4;prefs.edit().putInt("markColor",markColor).apply()}){Box(Modifier.size(22.dp).background(markColors[markColor],RoundedCornerShape(5.dp)))}
     }
     fun saveMark(index:Int,y:Float){val key=index.toString()+":"+y.coerceIn(0f,1f);markers=markers+key;prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply();markMode=false}
-    Row { TextButton(onClick={markMode=!markMode}){Text(if(arabic) "تحديد موضع" else "Mark position")};TextButton(onClick={markers=markers.filterNot{it.substringBefore(":")==state.currentPage.toString()}.toSet();prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply()}){Text(if(arabic) "مسح العلامة" else "Clear mark")} }
+    Row(Modifier.horizontalScroll(rememberScrollState())) { if(!pdf){TextButton(onClick={toolsOpen=true}){Text(if(arabic)"أدوات الكتاب" else "Book tools")};TextButton(onClick={highlightOpen=true}){Text(if(arabic)"تظليل النص" else "Highlight")}};TextButton(onClick={markMode=!markMode}){Text(if(arabic) "تحديد موضع" else "Mark position")};TextButton(onClick={markers=markers.filterNot{it.substringBefore(":")==state.currentPage.toString()}.toSet();prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply()}){Text(if(arabic) "مسح العلامة" else "Clear mark")} }
     if(markMode) Text(if(arabic) "المس السطر لتحديده" else "Tap the reading position")
     val body: @Composable (Int)->Unit = { index ->
      val offset=abs(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(0f,1f)
      Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode){detectTapGestures(onTap={if(markMode)saveMark(index,it.y/size.height)},onDoubleTap={zoom=if(zoom>1f)1f else 2.5f;pan=Offset.Zero})}.pointerInput(index){awaitEachGesture { awaitFirstDown(requireUnconsumed=false);do { val event=awaitPointerEvent();val fingers=event.changes.count{it.pressed};if(fingers>=2 || zoom>1f){val factor=event.calculateZoom();val delta=event.calculatePan();zoom=(zoom*factor).coerceIn(1f,5f);pan=if(zoom==1f)Offset.Zero else pan+delta;event.changes.forEach{it.consume()}} } while(event.changes.any{it.pressed}) }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX};if(effect==3){cameraDistance=16f*density;rotationY=(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(-1f,1f)*-65f;alpha=1f-offset*.25f;shadowElevation=offset*24f;transformOrigin=androidx.compose.ui.graphics.TransformOrigin(if(state.currentPage-index+state.currentPageOffsetFraction>0)0f else 1f,.5f)} },contentAlignment=Alignment.Center) {
       Box(Modifier.fillMaxSize().background(paperColor).graphicsLayer { scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y }) {
       if(pdf) { val bmp by produceState<Bitmap?>(null,book.path,index){value=withContext(Dispatchers.IO){pdfPage(book.path,index,1200).first}};if(bmp!=null) Image(bmp!!.asImageBitmap(),book.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) else CircularProgressIndicator() }
-      else Text(chunks[index],Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),style=MaterialTheme.typography.bodyLarge,fontFamily=family(readerFamily),fontSize=fontSize.sp,lineHeight=(fontSize*spacing).sp,color=inkColor)
+      else Text(highlightText(chunks[index],highlight,markColors[markColor]),Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),style=MaterialTheme.typography.bodyLarge,fontFamily=family(readerFamily),fontSize=fontSize.sp,lineHeight=(fontSize*spacing).sp,color=inkColor)
       Canvas(Modifier.fillMaxSize()){markers.filter{it.substringBefore(":")==index.toString()}.forEach{m->val y=(m.substringAfter(":").toFloatOrNull() ?: 0f)*size.height;drawLine(markColors[markColor].copy(alpha=.65f),Offset(0f,y),Offset(size.width,y),8f)}}
       }
      }
@@ -711,6 +717,25 @@ class MainActivity : ComponentActivity() {
    ReadingReminderSettings(arabic)
 
   }}
+ }
+ private fun highlightText(text:String,phrase:String,color:Color):androidx.compose.ui.text.AnnotatedString=androidx.compose.ui.text.buildAnnotatedString{
+  append(text)
+  if(phrase.isNotBlank())Regex(Regex.escape(phrase),RegexOption.IGNORE_CASE).findAll(text).forEach{addStyle(androidx.compose.ui.text.SpanStyle(background=color.copy(alpha=.45f)),it.range.first,it.range.last+1)}
+ }
+ @Composable private fun BookTools(arabic:Boolean,title:String,excerpt:String,close:()->Unit){
+  var task by remember{mutableIntStateOf(0)}
+  var question by remember{mutableStateOf("")}
+  var answer by remember{mutableStateOf("")}
+  val labels=if(arabic)listOf("ملخص مقتطف","مصطلحات","ترجمة خارجية","قاموس خارجي","بحث عن إجابة","كلمات مفتاحية")else listOf("Extract summary","Terms","External translation","External dictionary","Find answer","Keywords")
+  AlertDialog(onDismissRequest=close,title={Text(title,maxLines=2)},text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState())){
+   labels.forEachIndexed{i,n->TextButton(onClick={task=i;answer=""}){Text((if(task==i)"● " else "")+n)}}
+   OutlinedTextField(question,{question=it},label={Text(if(arabic)"كلمة أو سؤال" else "Word or question")})
+   Button(onClick={
+    if(task==2||task==3){val q=question.ifBlank{excerpt.take(500)};val url=if(task==2)"https://translate.google.com/?sl=auto&tl="+(if(arabic)"ar" else "en")+"&text="+Uri.encode(q)+"&op=translate" else "https://en.wiktionary.org/wiki/Special:Search?search="+Uri.encode(q);try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){answer="Unable to open"}}
+    else{val sentences=excerpt.split(Regex("[.!؟。\\n]+")).map{it.trim()}.filter{it.length>15};val words=Regex("[\\p{L}]{4,}").findAll(excerpt.lowercase()).map{it.value}.groupingBy{it}.eachCount().entries.sortedByDescending{it.value}.take(12);answer=when(task){0->sentences.take(5).joinToString("\n");1,5->words.joinToString("\n"){it.key+" : "+it.value};else->sentences.filter{question.split(" ").any{q->q.length>2&&it.contains(q,true)}}.take(5).joinToString("\n").ifBlank{if(arabic)"لا توجد نتيجة مطابقة في الصفحة" else "No matching passage"}}}
+   }){Text(if(arabic)"تنفيذ" else "Run")}
+   Text(answer)
+  }},confirmButton={TextButton(onClick=close){Text(if(arabic)"إغلاق" else "Close")}})
  }
  private fun family(i:Int)=when(i){1->androidx.compose.ui.text.font.FontFamily.Serif;2->androidx.compose.ui.text.font.FontFamily.SansSerif;3->androidx.compose.ui.text.font.FontFamily.Monospace;else->androidx.compose.ui.text.font.FontFamily.Default}
  private fun appTypography(i:Int):Typography{val t=Typography();val f=family(i);return t.copy(displayLarge=t.displayLarge.copy(fontFamily=f),displayMedium=t.displayMedium.copy(fontFamily=f),displaySmall=t.displaySmall.copy(fontFamily=f),headlineLarge=t.headlineLarge.copy(fontFamily=f),headlineMedium=t.headlineMedium.copy(fontFamily=f),headlineSmall=t.headlineSmall.copy(fontFamily=f),titleLarge=t.titleLarge.copy(fontFamily=f),titleMedium=t.titleMedium.copy(fontFamily=f),titleSmall=t.titleSmall.copy(fontFamily=f),bodyLarge=t.bodyLarge.copy(fontFamily=f),bodyMedium=t.bodyMedium.copy(fontFamily=f),bodySmall=t.bodySmall.copy(fontFamily=f),labelLarge=t.labelLarge.copy(fontFamily=f),labelMedium=t.labelMedium.copy(fontFamily=f),labelSmall=t.labelSmall.copy(fontFamily=f))}
