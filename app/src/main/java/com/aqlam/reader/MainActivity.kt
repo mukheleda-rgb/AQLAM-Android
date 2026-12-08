@@ -166,16 +166,20 @@ class MainActivity : ComponentActivity() {
    val phase by pulse.animateFloat(0f,1f,infiniteRepeatable(tween(2200),RepeatMode.Reverse),label="phase")
    var formats by remember { mutableStateOf(prefs.getStringSet("formats",setOf("pdf","epub","txt","html","htm","md","csv"))?.toSet() ?: setOf("pdf","epub","txt","html","htm","md","csv")) }
    var libraryQuery by remember { mutableStateOf("") }
+   var contentQuery by remember { mutableStateOf("") }
+   var contentMatches by remember { mutableStateOf<Set<String>?>(null) }
+   var contentBusy by remember { mutableStateOf(false) }
+   var contentJob by remember { mutableStateOf<Job?>(null) }
    var duplicatesOnly by remember { mutableStateOf(false) }
    var duplicatePaths by remember { mutableStateOf(emptySet<String>()) }
    var checkingDuplicates by remember { mutableStateOf(false) }
-   val sorted = remember(books,sort,descending,formats,libraryQuery,duplicatesOnly,duplicatePaths) {
+   val sorted = remember(books,sort,descending,formats,libraryQuery,duplicatesOnly,duplicatePaths,contentMatches) {
     val list = when(sort) {
      1 -> books.sortedWith(compareBy<BookEntry> { it.modified }.thenBy { it.name.lowercase() })
      2 -> books.sortedWith(compareBy<BookEntry> { it.size }.thenBy { it.name.lowercase() })
      else -> books.sortedBy { it.name.lowercase() }
     }
-    (if(descending) list.asReversed() else list).filter { it.name.substringAfterLast(".").lowercase().let { ext -> if(ext=="htm") "html" else ext } in formats && it.name.contains(libraryQuery,true) && (!duplicatesOnly || it.path in duplicatePaths) }
+    (if(descending) list.asReversed() else list).filter { it.name.substringAfterLast(".").lowercase().let { ext -> if(ext=="htm") "html" else ext } in formats && it.name.contains(libraryQuery,true) && (!duplicatesOnly || it.path in duplicatePaths) && (contentMatches?.contains(it.path) != false) }
    }
    MaterialTheme(colorScheme = if(dark) darkColorScheme(primary=colors[theme]) else lightColorScheme(primary=colors[theme])) {
     CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
@@ -274,6 +278,16 @@ class MainActivity : ComponentActivity() {
          val header: @Composable () -> Unit = { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
          LibraryBanner(books,arabic,opacity,bg)
          OutlinedTextField(libraryQuery,{libraryQuery=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text(if(arabic)"البحث باسم الكتاب" else "Search book names")})
+         OutlinedTextField(contentQuery,{contentQuery=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text(if(arabic)"البحث داخل نصوص الكتب" else "Search book contents")})
+         Row {
+          TextButton(enabled=!contentBusy && contentQuery.isNotBlank(),onClick={val q=contentQuery.trim();contentJob=scope.launch{
+           contentBusy=true
+           try{contentMatches=withContext(Dispatchers.IO){searchContents(books,q)}}finally{contentBusy=false}
+          }}){Text(if(arabic)"بحث في المحتوى" else "Search contents")}
+          TextButton(onClick={contentJob?.cancel();contentMatches=null;contentQuery=""}){Text(if(arabic)"إلغاء" else "Clear")}
+         }
+         if(contentBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
+         contentMatches?.let{Text((if(arabic)"نتائج البحث النصي: " else "Text matches: ")+it.size)}
          Row(verticalAlignment=Alignment.CenterVertically){
           TextButton(enabled=!checkingDuplicates,onClick={scope.launch{
            checkingDuplicates=true
@@ -607,6 +621,20 @@ class MainActivity : ComponentActivity() {
     }
    }
   } }
+ }
+ private suspend fun searchContents(books:List<BookEntry>,query:String):Set<String>{
+  val matches=mutableSetOf<String>()
+  for(book in books){
+   coroutineContext.ensureActive()
+   val ext=book.name.substringAfterLast('.').lowercase()
+   if(ext=="pdf")continue
+   val found=try{
+    if(ext=="epub")java.util.zip.ZipFile(book.path).use{zip->zip.entries().asSequence().filter{!it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","htm","xhtml")}.take(300).any{entry->coroutineContext.ensureActive();zip.getInputStream(entry).bufferedReader().use{reader->val buf=CharArray(200000);val n=reader.read(buf);n>0 && android.text.Html.fromHtml(String(buf,0,n),0).toString().contains(query,true)}}}
+    else File(book.path).bufferedReader().use{reader->val buf=CharArray(16384);var tail="";var hit=false;while(!hit){coroutineContext.ensureActive();val n=reader.read(buf);if(n<0)break;val part=tail+String(buf,0,n);hit=part.contains(query,true);tail=part.takeLast((query.length-1).coerceAtLeast(0))};hit}
+   }catch(e:java.io.IOException){false}catch(e:SecurityException){false}
+   if(found)matches.add(book.path)
+  }
+  return matches
  }
  private suspend fun findDuplicates(books:List<BookEntry>):Set<String>{
   val result=mutableSetOf<String>()
