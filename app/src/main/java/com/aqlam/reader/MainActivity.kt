@@ -5,6 +5,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.*
@@ -33,15 +37,22 @@ class MainActivity : ComponentActivity() {
    val pager = rememberPagerState { 3 }
    val scope = rememberCoroutineScope()
    MaterialTheme(colorScheme = if(dark) darkColorScheme(primary=colors[theme]) else lightColorScheme(primary=colors[theme])) {
+    CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
     Scaffold { padding ->
-     Column(Modifier.fillMaxSize().padding(padding), horizontalAlignment=Alignment.CenterHorizontally) {
-      Text("AQLAM", fontSize=48.sp, fontWeight=FontWeight.Bold, color=MaterialTheme.colorScheme.primary)
+     BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+      val wide = maxWidth >= 840.dp
+      val short = maxHeight < 480.dp
+      Row(Modifier.fillMaxSize()) {
+       if(wide) { NavigationRail { tabs.forEachIndexed { i, title -> NavigationRailItem(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={Text(listOf("⌂","▤","⚙")[i])},label={Text(title)}) } } }
+     Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment=Alignment.CenterHorizontally) {
+      Text("AQLAM", fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp, fontWeight=FontWeight.Bold, color=MaterialTheme.colorScheme.primary)
       Text("by MOKHALAD", fontSize=12.sp)
-      TabRow(selectedTabIndex=pager.currentPage) {
+      if(!wide) TabRow(selectedTabIndex=pager.currentPage) {
        tabs.forEachIndexed { i, title -> Tab(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},text={Text(title)}) }
       }
       HorizontalPager(state=pager,modifier=Modifier.weight(1f)) { page ->
-       Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+       Box(Modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
+       Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(page==2) {
          Text(if(arabic) "تخصيص MIRA" else "MIRA customization",style=MaterialTheme.typography.headlineSmall)
          Row(verticalAlignment=Alignment.CenterVertically) { Text("العربية",Modifier.weight(1f)); Switch(arabic,{arabic=it;prefs.edit().putBoolean("arabic",it).apply()}) }
@@ -59,8 +70,12 @@ class MainActivity : ComponentActivity() {
          }
         }
        }
+       }
       }
      }
+      }
+     }
+    }
     }
    }
   }
