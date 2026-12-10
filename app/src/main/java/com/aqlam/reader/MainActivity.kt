@@ -85,6 +85,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collect
 
 class MainActivity : ComponentActivity() {
  private var customFamily by mutableStateOf<androidx.compose.ui.text.font.FontFamily?>(null)
@@ -284,7 +286,7 @@ class MainActivity : ComponentActivity() {
     LaunchedEffect(pager.settledPage) { val now=pager.settledPage;if(now!=lastTab){if(!goingBack)previousTabs=previousTabs+lastTab;lastTab=now;goingBack=false} }
     BackHandler { if(reader!=null)reader=null else if(selection.isNotEmpty())selection=emptySet() else if(previousTabs.isNotEmpty()){val target=previousTabs.last();previousTabs=previousTabs.dropLast(1);goingBack=true;scope.launch{pager.scrollToPage(target)}} else if(pager.currentPage!=0){goingBack=true;scope.launch{pager.scrollToPage(0)}} else exitDialog=true }
     if(exitDialog) AlertDialog(onDismissRequest={exitDialog=false},title={Text(if(arabic)"خروج من أقلام؟" else "Exit AQLAM?")},confirmButton={TextButton(onClick={finish()}){Text(if(arabic)"خروج" else "Exit")}},dismissButton={TextButton(onClick={exitDialog=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
-    if(reader!=null) { val opened=reader!!;if(formatOf(opened) in BookFormats.pending)Surface(Modifier.fillMaxSize()){Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){Text(opened.name,style=MaterialTheme.typography.titleLarge);Spacer(Modifier.height(12.dp));Text(if(arabic)"يمكن عرض هذا النوع في المكتبة والرفوف، لكن فتحه داخل القارئ لم يُدعم بعد." else "This format is indexed in the library and shelves, but built-in reading is not yet supported.");TextButton(onClick={reader=null}){Text(if(arabic)"رجوع" else "Back")}}}else ReaderScreen(opened,arabic){reader=null} } else Scaffold { padding ->
+    if(reader!=null) { val opened=reader!!;if(formatOf(opened) in BookFormats.pending)Surface(Modifier.fillMaxSize()){Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){Text(opened.name,style=MaterialTheme.typography.titleLarge);Spacer(Modifier.height(12.dp));Text(if(arabic)"يمكن عرض هذا النوع في المكتبة والرفوف، لكن فتحه داخل القارئ لم يُدعم بعد." else "This format is indexed in the library and shelves, but built-in reading is not yet supported.");TextButton(onClick={scope.launch{val ok=withContext(Dispatchers.IO){ExternalBook.prepare(this@MainActivity,File(opened.path))};if(ok!=null){try{startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(ok,ExternalBook.mime(opened.name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))}catch(e:Exception){android.widget.Toast.makeText(this@MainActivity,if(arabic)"لا يوجد قارئ متوافق" else "No compatible reader",android.widget.Toast.LENGTH_SHORT).show()}}else android.widget.Toast.makeText(this@MainActivity,if(arabic)"تعذر تجهيز الملف" else "Unable to prepare file",android.widget.Toast.LENGTH_SHORT).show()}}){Text(if(arabic)"فتح بقارئ خارجي" else "Open with another reader")};TextButton(onClick={reader=null}){Text(if(arabic)"رجوع" else "Back")}}}else ReaderScreen(opened,arabic){reader=null} } else Scaffold { padding ->
      BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
       val wide = maxWidth >= 840.dp
       val short = maxHeight < 480.dp
@@ -723,7 +725,7 @@ class MainActivity : ComponentActivity() {
    onDispose{requestedOrientation=prior;controller.show(WindowInsetsCompat.Type.systemBars())}
   }
   LaunchedEffect(landscape){requestedOrientation=if(landscape)android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED}
-  BackHandler(enabled=controls){controls=false}
+  BackHandler(enabled=controls||selectionMode){if(selectionMode){selectionMode=false;controls=true}else controls=false}
   var dual by remember{mutableStateOf(prefs.getBoolean("spreadExplicit",false))}
   var readerFamily by remember{mutableIntStateOf(prefs.getInt("readerFamily",4).coerceIn(0,5))}
   val paperColor=when(paper){1->Color(0xFFF5E8CD);2->Color(0xFF16191D);3->Color(0xFFDFE9D9);else->MaterialTheme.colorScheme.surface}
@@ -753,7 +755,7 @@ class MainActivity : ComponentActivity() {
    if(pdf)Text(if(arabic)"حجم الخط والتباعد والهوامش للكتب النصية فقط" else "Font size, spacing and margins apply to text books only")
   }},confirmButton={TextButton(onClick={readerSettings=false}){Text(if(arabic)"تم" else "Done")}})
   var retry by remember(book.path){mutableIntStateOf(0)}
-  val count by produceState(-1,book.path,retry) { value=if(pdf)withContext(Dispatchers.IO){render(0,32).second}else 0 }
+  val count by produceState(-1,book.path,retry) { value=-1;value=if(pdf)withContext(Dispatchers.IO){render(0,32).second}else 0 }
   val content by produceState<String?>(null,book.path,retry){if(!pdf){value=null;value=withContext(Dispatchers.IO){try{LargeText.read(File(book.path))}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){""}}}}
   Box(Modifier.fillMaxSize().background(paperColor)){
    if((pdf&&count<0)||(!pdf&&content==null))Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally){CircularProgressIndicator();Text(if(arabic)"جارٍ فتح الكتاب" else "Opening book");TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")}}
@@ -764,11 +766,11 @@ class MainActivity : ComponentActivity() {
     val state=rememberPagerState(initialPage=page.coerceIn(0,total-1)){total}
     val continuousList=rememberLazyListState(initialFirstVisibleItemIndex=page.coerceIn(0,total-1))
     val useContinuous=pdf&&continuous
-    LaunchedEffect(useContinuous){if(useContinuous)continuousList.scrollToItem(state.currentPage)}
-    LaunchedEffect(useContinuous,continuousList.firstVisibleItemIndex){if(useContinuous)state.scrollToPage(continuousList.firstVisibleItemIndex.coerceIn(0,total-1))}
+    LaunchedEffect(useContinuous,total){if(useContinuous){continuousList.scrollToItem(state.currentPage.coerceIn(0,total-1));snapshotFlow{continuousList.firstVisibleItemIndex}.distinctUntilChanged().collect{index->if(state.currentPage!=index)state.scrollToPage(index.coerceIn(0,total-1))}}}
     LaunchedEffect(state.currentPage){page=state.currentPage;prefs.edit().putInt(book.path,page).putInt("total:"+book.path,total).apply()}
     suspend fun jump(index:Int){val target=index.coerceIn(0,total-1);if(useContinuous)continuousList.scrollToItem(target);state.scrollToPage(target)}
     var zoom by remember(state.currentPage){mutableFloatStateOf(1f)}
+    var invertPdf by remember{mutableStateOf(prefs.getBoolean("invertPdf",false))}
     var pan by remember(state.currentPage){mutableStateOf(Offset.Zero)}
     var markers by remember(book.path){mutableStateOf(loadPaths(prefs.getString("marks:"+book.path,"[]") ?: "[]").toSet())}
     var markMode by remember { mutableStateOf(false) }
@@ -799,12 +801,14 @@ class MainActivity : ComponentActivity() {
      items(markers.toList()){m->TextButton(onClick={m.substringBefore(":").toIntOrNull()?.let{readerScope.launch{jump(it)}};annotationOpen=false}){Text((if(arabic)"علامة صفحة " else "Bookmark ")+((m.substringBefore(":").toIntOrNull()?:0)+1))}}
      items(prefs.all.entries.filter{it.key.startsWith("note:"+book.path+":")}.toList()){n->TextButton(onClick={n.key.substringAfterLast(":").toIntOrNull()?.let{readerScope.launch{jump(it)}};annotationOpen=false}){Text(n.key.substringAfterLast(":")+" • "+n.value.toString())}}
     }},confirmButton={TextButton(onClick={annotationOpen=false}){Text(if(arabic)"إغلاق" else "Close")}})
-    val pdfMatches by produceState<List<Int>>(emptyList(),query,searchOpen){if(pdf&&!comic&&searchOpen&&query.isNotBlank()&&Build.VERSION.SDK_INT>=35){kotlinx.coroutines.delay(350);value=withContext(Dispatchers.IO){ReaderExtras.pdfMatches(book.path,query)}}}
+    val pdfMatches by produceState<List<Int>?>(null,query,searchOpen,book.path){value=null;if(pdf&&!comic&&searchOpen&&query.isNotBlank()&&Build.VERSION.SDK_INT>=35){kotlinx.coroutines.delay(350);value=withContext(Dispatchers.IO){ReaderExtras.pdfMatches(book.path,query)}}else value=emptyList()}
 
     if(searchOpen)AlertDialog(onDismissRequest={searchOpen=false},title={Text(if(arabic)"بحث في الكتاب" else "Search book")},text={Column{
      OutlinedTextField(query,{query=it},singleLine=true,label={Text(if(arabic)"كلمة البحث" else "Search term")})
-     val matches=if(pdf)pdfMatches else remember(query,chunks){if(query.isBlank())emptyList() else chunks.indices.filter{chunks[it].contains(query,true)}}
+     val matches=if(pdf)pdfMatches.orEmpty() else remember(query,chunks){if(query.isBlank())emptyList() else chunks.indices.filter{chunks[it].contains(query,true)}}
      if(pdf && Build.VERSION.SDK_INT<35)Text(if(arabic)"بحث PDF يتطلب Android 15 أو أحدث" else "PDF search requires Android 15+")
+     if(pdf&&pdfMatches==null&&query.isNotBlank())LinearProgressIndicator(Modifier.fillMaxWidth())
+     if(query.isNotBlank()&&matches.isEmpty()&&(!pdf||pdfMatches!=null))Text(if(arabic)"لا توجد نتائج" else "No matches")
      LazyColumn(Modifier.heightIn(max=280.dp)){items(matches){i->TextButton(onClick={searchOpen=false;readerScope.launch{jump(i)}}){Text("${i+1}: "+if(pdf)"" else chunks[i].take(100))}}}
     }},confirmButton={TextButton(onClick={searchOpen=false}){Text(if(arabic)"إغلاق" else "Close")}})
     if(noteOpen)AlertDialog(onDismissRequest={noteOpen=false},title={Text(if(arabic)"ملاحظة الصفحة" else "Page note")},text={OutlinedTextField(note,{note=it})},confirmButton={TextButton(onClick={prefs.edit().putString("note:"+book.path+":"+state.currentPage,note).apply();noteOpen=false}){Text(if(arabic)"حفظ" else "Save")}})
@@ -833,14 +837,21 @@ class MainActivity : ComponentActivity() {
       }while(event.changes.any{it.pressed})
      }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX};if(effect==3 && offset>.001f){cameraDistance=16f*density;rotationY=(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(-1f,1f)*-65f;alpha=1f-offset*.25f;shadowElevation=offset*24f;transformOrigin=androidx.compose.ui.graphics.TransformOrigin(if(state.currentPage-index+state.currentPageOffsetFraction>0)0f else 1f,.5f)} },contentAlignment=Alignment.Center) {
       Box(Modifier.fillMaxSize().background(paperColor).graphicsLayer { scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y }) {
-      if(pdf) { val quality=if(zoom>1.5f && index==state.currentPage)2200 else 1200;val bmp by produceState<Bitmap?>(null,book.path,index,quality){if(quality>1200)kotlinx.coroutines.delay(220);value=withContext(Dispatchers.IO){render(index,quality).first}};if(bmp!=null) Image(bmp!!.asImageBitmap(),book.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit) else Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text(if(arabic)"جارٍ عرض الصفحة أو تعذر عرضها" else "Rendering page or unable to render") } }
+      if(pdf) {
+       val quality=if(zoom>1.5f && index==state.currentPage)2200 else 1200
+       var pageRetry by remember(index){mutableIntStateOf(0)}
+       var failed by remember(index){mutableStateOf(false)}
+       val bmp by produceState<Bitmap?>(null,book.path,index,quality,pageRetry){failed=false;if(quality>1200)kotlinx.coroutines.delay(220);val next=withContext(Dispatchers.IO){render(index,quality).first};if(next!=null)value=next else failed=true}
+       if(bmp!=null)Image(bmp!!.asImageBitmap(),book.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit,colorFilter=if(invertPdf)androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(-1f,0f,0f,0f,255f,0f,-1f,0f,0f,255f,0f,0f,-1f,0f,255f,0f,0f,0f,1f,0f)))else null)
+       else Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){if(failed)Column(horizontalAlignment=Alignment.CenterHorizontally){Text(if(arabic)"تعذر عرض الصفحة" else "Unable to render page");TextButton(onClick={pageRetry++}){Text(if(arabic)"إعادة المحاولة" else "Retry")}}else CircularProgressIndicator()}
+      }
       else {
        val styled=remember(chunks[index],highlights,passages){PassageStore.annotate(ReaderExtras.annotate(chunks[index],highlights,markColors),index,passages,markColors)}
        val textStyle=MaterialTheme.typography.bodyLarge.copy(fontFamily=family(readerFamily),fontSize=fontSize.sp,lineHeight=(fontSize*spacing).sp,color=inkColor)
        if(selectionMode)SelectableReadingPage(styled,index,textStyle,margin,arabic,markColors,{entry->passages=passages+entry;PassageStore.save(prefs,book.path,passages)},{selectionMode=false;controls=true})
        else Text(styled,Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),style=textStyle)
       }
-      if(effect==4 && offset>.001f)Canvas(Modifier.fillMaxSize()){val width=(size.width*(.07f+.48f*offset)).coerceAtMost(size.width);val reverse=(state.currentPage-index+state.currentPageOffsetFraction)>0;val fromRight=arabic!=reverse;val x=if(fromRight)size.width-width else 0f;drawRect(Brush.horizontalGradient(if(fromRight)listOf(Color.Transparent,Color.Black.copy(alpha=.32f*offset),paperColor.copy(alpha=.9f))else listOf(paperColor.copy(alpha=.9f),Color.Black.copy(alpha=.32f*offset),Color.Transparent),startX=x,endX=x+width),topLeft=Offset(x,0f),size=androidx.compose.ui.geometry.Size(width,size.height));drawLine(Color.Black.copy(alpha=.2f*offset),Offset(if(fromRight)x else width,0f),Offset(if(fromRight)x+width*.15f else width*.85f,size.height),1.5f)}
+      if(effect==4 && !vertical && !useContinuous && zoom<=1.01f && offset>.001f)PaperFoldOverlay(offset,arabic!=((state.currentPage-index+state.currentPageOffsetFraction)>0),paperColor)
       Canvas(Modifier.fillMaxSize()){markers.filter{it.substringBefore(":")==index.toString()}.forEach{m->val y=(m.substringAfter(":").toFloatOrNull() ?: 0f)*size.height;drawLine(markColors[markColor].copy(alpha=.65f),Offset(0f,y),Offset(size.width,y),8f)}}
       }
      }
@@ -858,7 +869,7 @@ class MainActivity : ComponentActivity() {
     val displayed=previewPage ?: state.currentPage
     val progress=if(total<=1)1f else displayed.toFloat()/(total-1)
     if(warmth>0f)Box(Modifier.matchParentSize().background(Color(0xFFFFA040).copy(alpha=warmth)))
-    if(controls) Card(Modifier.align(Alignment.BottomCenter).padding(toolSize.dp).fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=toolOpacity)),elevation=CardDefaults.cardElevation(defaultElevation=6.dp)) { Box(Modifier.fillMaxWidth().padding(horizontal=8.dp)) {
+    if(controls) Card(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.displayCutout).padding(toolSize.dp).fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=toolOpacity)),elevation=CardDefaults.cardElevation(defaultElevation=6.dp)) { Box(Modifier.fillMaxWidth().padding(horizontal=8.dp)) {
      Column(Modifier.fillMaxWidth()) {
       CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
        Slider(value=displayed.toFloat(),onValueChange={previewPage=it.toInt().coerceIn(0,total-1)},onValueChangeFinished={
@@ -871,28 +882,18 @@ class MainActivity : ComponentActivity() {
        Text("${((displayed+1)*100.0/total).toInt()}%",style=MaterialTheme.typography.labelLarge)
       }
      }
-     if(previewPage!=null){
-      val thumbnail by produceState<Bitmap?>(null,book.path,displayed){
-       value=null
-       if(pdf){kotlinx.coroutines.delay(90);value=withContext(Dispatchers.IO){render(displayed,180).first}}
-      }
-      BoxWithConstraints(Modifier.fillMaxWidth().height(1.dp)){
-       val cardWidth=112.dp
-       val x=((maxWidth-cardWidth).coerceAtLeast(0.dp)*progress)
-       Card(Modifier.offset(x=x,y=(-174).dp).width(cardWidth).height(166.dp),elevation=CardDefaults.cardElevation(defaultElevation=8.dp)){
-        Column(Modifier.fillMaxSize().padding(6.dp),horizontalAlignment=Alignment.CenterHorizontally){
-         Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surface),contentAlignment=Alignment.Center){
-          if(pdf){if(thumbnail!=null)Image(thumbnail!!.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)else CircularProgressIndicator(Modifier.size(22.dp))}
-          else Text(chunks[displayed],Modifier.fillMaxSize().padding(5.dp),fontSize=5.sp,lineHeight=7.sp,maxLines=18)
-         }
-         Text((if(arabic)"صفحة " else "Page ")+(displayed+1),style=MaterialTheme.typography.labelMedium)
-        }
-       }
+    }
+    }
+    if(controls&&previewPage!=null){
+     val thumbnail by produceState<Bitmap?>(null,book.path,displayed){value=null;if(pdf){kotlinx.coroutines.delay(120);value=withContext(Dispatchers.IO){render(displayed,180).first}}}
+     Card(Modifier.align(Alignment.Center).width(112.dp).height(160.dp),elevation=CardDefaults.cardElevation(defaultElevation=8.dp)){
+      Column(Modifier.fillMaxSize().padding(6.dp),horizontalAlignment=Alignment.CenterHorizontally){
+       Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){if(pdf){if(thumbnail!=null)Image(thumbnail!!.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)else CircularProgressIndicator(Modifier.size(22.dp))}else Text(chunks[displayed],fontSize=6.sp,lineHeight=8.sp,maxLines=15)}
+       Text((if(arabic)"صفحة " else "Page ")+(displayed+1))
       }
      }
     }
-    }
-    if(controls) Card(Modifier.align(Alignment.TopCenter).padding(toolSize.dp).fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=toolOpacity)),elevation=CardDefaults.cardElevation(defaultElevation=6.dp)){
+    if(controls) Card(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.displayCutout).padding(toolSize.dp).fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=toolOpacity)),elevation=CardDefaults.cardElevation(defaultElevation=6.dp)){
      Column(Modifier.padding(6.dp)){
       Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")};Text(book.name,Modifier.weight(1f),maxLines=1);TextButton(onClick={controls=false}){Text("×")}}
       Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
@@ -900,6 +901,7 @@ class MainActivity : ComponentActivity() {
        TextButton(onClick={dual=!dual;if(dual)vertical=false;prefs.edit().putBoolean("spreadExplicit",dual).putBoolean("vertical",vertical).apply()}){Text(if(dual){if(arabic)"صفحتان" else "Two pages"}else{if(arabic)"صفحة واحدة" else "One page"})}
        TextButton(onClick={vertical=!vertical;prefs.edit().putBoolean("vertical",vertical).apply()}){Text(if(vertical){if(arabic)"تقليب عمودي" else "Vertical pages"}else{if(arabic)"تقليب أفقي" else "Horizontal pages"})}
        TextButton(onClick={effect=(effect+1)%5;prefs.edit().putInt("effect",effect).apply()}){Text((if(arabic)"تأثير: " else "Effect: ")+(if(arabic)listOf("بدون","تلاشي","تكبير","ورق 3D","طيّ الورق")else listOf("None","Fade","Scale","3D","Paper fold"))[effect])}
+       if(pdf)TextButton(onClick={invertPdf=!invertPdf;prefs.edit().putBoolean("invertPdf",invertPdf).apply()}){Text(if(arabic)"عكس الألوان" else "Invert colors")}
        TextButton(onClick={readerSettings=true}){Text(if(arabic)"المظهر" else "Appearance")}
        if(!comic && (!pdf || Build.VERSION.SDK_INT>=35))TextButton(onClick={searchOpen=true}){Text(if(arabic)"بحث" else "Search")}
        if(epub)TextButton(onClick={richEpub=true}){Text(if(arabic)"EPUB الأصلي والفهرس" else "EPUB layout and contents")}
