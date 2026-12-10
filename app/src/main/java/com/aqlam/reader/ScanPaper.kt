@@ -17,7 +17,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-@Composable internal fun ScanPaper(arabic:Boolean,library:File,onSaved:()->Unit){
+@Composable internal fun ScanPaper(arabic:Boolean,library:File,modifier:Modifier=Modifier,onSaved:()->Unit){
  val context=LocalContext.current
  val scope=rememberCoroutineScope()
  var open by remember{mutableStateOf(false)}
@@ -50,7 +50,7 @@ import kotlinx.coroutines.withContext
   val bitmap=withContext(Dispatchers.IO){try{context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inSampleSize=2})}}catch(e:Exception){null}}
   if(bitmap!=null)recognize(bitmap)else{busy=false;error=if(arabic)"تعذر فتح الصورة" else "Unable to open image"}
  }}}
- OutlinedButton(onClick={open=true}){Text(if(arabic)"مسح كتاب ورقي • OCR" else "Scan paper book • OCR")}
+ OutlinedButton(onClick={open=true},modifier=modifier,contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){Text(if(arabic)"إنشاء بالكاميرا" else "Scan by camera",maxLines=2,textAlign=androidx.compose.ui.text.style.TextAlign.Center,style=MaterialTheme.typography.labelMedium)}
  if(open)AlertDialog(onDismissRequest={if(!busy)open=false},title={Text(if(arabic)"مسح النصوص" else "Scan text")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
   Row{FilterChip(arabicMode,{arabicMode=true},{Text("العربية")});FilterChip(!arabicMode,{arabicMode=false},{Text("Latin")})}
   if(arabicMode&&!modelReady){Text(if(arabic)"حمّل ملف اللغة مرة واحدة؛ المعالجة تتم على الجهاز." else "Download the language once; recognition stays on device.")
