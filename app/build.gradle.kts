@@ -7,12 +7,13 @@ plugins {
 android {
  namespace = "com.aqlam.reader"
  compileSdk = 35
- defaultConfig { applicationId = "com.aqlam.reader"; minSdk = 26; targetSdk = 35; versionCode = 29; versionName = "0.29.0" }
+ defaultConfig { applicationId = "com.aqlam.reader"; minSdk = 26; targetSdk = 35; versionCode = 30; versionName = "0.30.0" }
  buildFeatures { compose = true }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+ implementation("com.github.junrar:junrar:8.1.2")
  implementation("androidx.work:work-runtime-ktx:2.10.0")
  implementation("androidx.room:room-runtime:2.6.1")
  implementation("androidx.room:room-ktx:2.6.1")
