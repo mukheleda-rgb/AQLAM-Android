@@ -5,7 +5,7 @@ import java.util.zip.ZipInputStream
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 internal object ExtraBooks{
- val extensions=setOf("docx","fb2","json","log","tsv")
+ val extensions=setOf("docx","fb2","json","log","tsv","rtf")
  private fun bounded(input:InputStream,limit:Int):String=input.reader().use{r->val out=StringBuilder();val b=CharArray(8192);while(out.length<limit){val n=r.read(b,0,minOf(b.size,limit-out.length));if(n<0)break;out.append(b,0,n)};out.toString()}
  private fun xml(input:InputStream,limit:Int):String{
   val parser=Xml.newPullParser();parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false);parser.setInput(input,null)
@@ -20,6 +20,7 @@ internal object ExtraBooks{
  fun readStream(input:InputStream,ext:String,limit:Int):String=when(ext){
   "docx"->ZipInputStream(input).use{z->var result="";while(true){val e=z.nextEntry?:break;if(e.name=="word/document.xml"){result=xml(z,limit);break}};result}
   "fb2"->xml(input,limit)
+  "rtf"->bounded(input,limit*2).replace(Regex("\\\\par\\b"),"\n").replace(Regex("\\\\[a-zA-Z]+-?\\d* ?"),"").replace(Regex("[{}]"),"").take(limit)
   else->bounded(input,limit)
  }
 }
