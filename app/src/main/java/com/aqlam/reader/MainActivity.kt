@@ -98,10 +98,11 @@ class MainActivity : ComponentActivity() {
    val input=contentResolver.openInputStream(uri) ?: return null
    input.use{src->temp.outputStream().use{dst->val buffer=ByteArray(8192);var total=0;while(true){val n=src.read(buffer);if(n<0)break;total+=n;require(total<=10000000);dst.write(buffer,0,n)}}}
    val typeface=android.graphics.Typeface.createFromFile(temp)
-   require(temp.renameTo(File(filesDir,"custom-font.otf")))
+   val folder=File(filesDir,"fonts").apply{mkdirs()};val stored=File(folder,UUID.randomUUID().toString()+".otf");temp.copyTo(stored);require(temp.renameTo(File(filesDir,"custom-font.otf")))
    androidx.compose.ui.text.font.FontFamily(typeface)
   }catch(e:Exception){null}finally{temp.delete()}
  }
+ private val libraryIndex by lazy{LibraryIndex.open(this)}
  private var metadataRevision by mutableIntStateOf(0)
  private var cardCorners by mutableFloatStateOf(14f)
  private val coverCache=object:android.util.LruCache<String,Bitmap>(16*1024*1024){override fun sizeOf(key:String,value:Bitmap)=value.allocationByteCount}
@@ -134,7 +135,7 @@ class MainActivity : ComponentActivity() {
     allowed = hasFileAccess()
     scanJob = scope.launch {
      busy = true
-     try { books = withContext(Dispatchers.IO) { scanBooks(library, allowed) } }
+     try { books = withContext(Dispatchers.IO) { val found=scanBooks(library,allowed);try{libraryIndex.refresh(found.map{IndexedBook(it.path,it.name,it.size,it.modified)})}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){};found } }
      finally { busy = false }
     }
    }
@@ -204,13 +205,15 @@ class MainActivity : ComponentActivity() {
    var titleStyle by remember{mutableIntStateOf(prefs.getInt("titleStyle",0).coerceIn(0,4))}
    var fontChoice by remember{mutableIntStateOf(prefs.getInt("fontChoice",4).coerceIn(0,5))}
    var fontImportStatus by remember{mutableStateOf("")}
+   var fontFiles by remember{mutableStateOf(File(filesDir,"fonts").listFiles()?.sortedBy{it.lastModified()}?.toList()?:emptyList())}
    val fontPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
     if(uri!=null)scope.launch{
      val loaded=withContext(Dispatchers.IO){importCustomFont(uri)}
-     if(loaded!=null){customFamily=loaded;fontChoice=5;prefs.edit().putInt("fontChoice",5).apply();fontImportStatus=if(arabic)"تم استيراد الخط" else "Font imported"}
+     if(loaded!=null){customFamily=loaded;fontFiles=File(filesDir,"fonts").listFiles()?.sortedBy{it.lastModified()}?.toList()?:emptyList();fontChoice=5;prefs.edit().putInt("fontChoice",5).apply();fontImportStatus=if(arabic)"تم استيراد الخط" else "Font imported"}
      else fontImportStatus=if(arabic)"تعذر فتح الخط" else "Unable to load font"
     }
    }
+   var tabEffect by remember{mutableIntStateOf(prefs.getInt("tabEffect",0).coerceIn(0,3))}
    var cropY by remember{mutableFloatStateOf(prefs.getFloat("cropY",.5f))}
    var cropHeight by remember{mutableFloatStateOf(prefs.getFloat("cropHeight",1f))}
    var effects by remember { mutableStateOf(prefs.getBoolean("effects",true)) }
@@ -283,11 +286,29 @@ class MainActivity : ComponentActivity() {
       if(!wide) TabRow(selectedTabIndex=pager.currentPage) {
        tabs.forEachIndexed { i, title -> Tab(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title,Modifier.graphicsLayer { if(effects && pager.currentPage==i) { scaleX=1f+.06f*phase;scaleY=scaleX } })}) }
       }
+      val panoramaBitmap by produceState<Bitmap?>(null,bgRevision,panoramic){value=if(panoramic)withContext(Dispatchers.IO){android.graphics.BitmapFactory.decodeFile(File(filesDir,"bg6").path,android.graphics.BitmapFactory.Options().apply{inSampleSize=2})}else null}
       HorizontalPager(state=pager,modifier=Modifier.weight(1f)) { page ->
-       Box(Modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
-       val bg by produceState<Bitmap?>(null,page,bgRevision,panoramic,unified) { value=withContext(Dispatchers.IO) { try { android.graphics.BitmapFactory.decodeFile(File(filesDir,"bg"+if(panoramic) 6 else if(unified) 7 else backgroundSlot(page)).path,android.graphics.BitmapFactory.Options().apply { inSampleSize=2 }) } catch(e:Exception){null} } }
-       bg?.let { bitmap -> if(panoramic) { val slice=remember(bitmap,page,arabic,cropY,cropHeight,tabs.size) { val index=if(arabic) tabs.lastIndex-page else page;val left=(bitmap.width.toLong()*index/tabs.size).toInt().coerceIn(0,bitmap.width-1);val right=(bitmap.width.toLong()*(index+1)/tabs.size).toInt().coerceIn(left+1,bitmap.width);val h=(bitmap.height*cropHeight).toInt().coerceIn(1,bitmap.height);val y=((bitmap.height-h)*cropY).toInt().coerceIn(0,bitmap.height-h);Bitmap.createBitmap(bitmap,left,y,right-left,h) };Image(slice.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop) } else Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop);Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=dim))) }
-       Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().fillMaxHeight().then(if(page==1 || page==2) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+       BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
+       val tabBitmap by produceState<Bitmap?>(null,page,bgRevision,panoramic,unified){value=if(panoramic)null else withContext(Dispatchers.IO){try{android.graphics.BitmapFactory.decodeFile(File(filesDir,"bg"+if(unified)7 else backgroundSlot(page)).path,android.graphics.BitmapFactory.Options().apply{inSampleSize=2})}catch(e:Exception){null}}}
+       val bg=if(panoramic)panoramaBitmap else tabBitmap
+       bg?.let{bitmap->
+        if(panoramic){
+         val aspect=(maxWidth.value/maxHeight.value.coerceAtLeast(1f))*tabs.size
+         val slice=remember(bitmap,page,arabic,cropY,cropHeight,aspect){
+          val h0=(bitmap.height*cropHeight).toInt().coerceIn(1,bitmap.height)
+          val w0=minOf(bitmap.width,(h0*aspect).toInt().coerceAtLeast(1))
+          val h=minOf(h0,(w0/aspect.coerceAtLeast(.01f)).toInt().coerceAtLeast(1))
+          val x0=(bitmap.width-w0)/2;val y=((bitmap.height-h)*cropY).toInt().coerceIn(0,bitmap.height-h)
+          val index=if(arabic)tabs.lastIndex-page else page
+          val left=(x0+w0.toLong()*index/tabs.size).toInt().coerceIn(0,bitmap.width-1)
+          val right=(x0+w0.toLong()*(index+1)/tabs.size).toInt().coerceIn(left+1,bitmap.width)
+          Bitmap.createBitmap(bitmap,left,y,right-left,h)
+         }
+         Image(slice.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.FillBounds)
+        }else Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize().blur(blur.dp),contentScale=ContentScale.Crop)
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=dim)))
+       }
+       Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().fillMaxHeight().graphicsLayer{val d=abs(pager.currentPage-page+pager.currentPageOffsetFraction).coerceIn(0f,1f);when(tabEffect){1->alpha=1f-.65f*d;2->{scaleX=1f-.1f*d;scaleY=scaleX};3->translationY=40f*d}}.then(if(page==1 || page==2) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(page==3) { DownloadPanel(downloads,arabic);ScanPaper(arabic,library){scan()}; OnlineBooks(arabic,opacity,library,downloads){scan()} } else if(page==4) {
          Text(if(arabic) "تخصيص MIRA" else "MIRA customization",style=MaterialTheme.typography.headlineSmall)
          OutlinedButton(onClick={homeSettings=true}){Text(if(arabic)"ترتيب أقسام الرئيسية" else "Arrange home sections")}
@@ -309,7 +330,10 @@ class MainActivity : ComponentActivity() {
          Text(if(arabic)"خط التطبيق" else "App font")
          OutlinedButton(onClick={fontPicker.launch(arrayOf("*/*"))}){Text(if(arabic)"استيراد خط مرخص OTF / TTF" else "Import licensed OTF / TTF")}
          if(fontImportStatus.isNotBlank())Text(fontImportStatus,style=MaterialTheme.typography.labelSmall)
+         fontFiles.forEachIndexed{i,f->TextButton(onClick={scope.launch{val family=withContext(Dispatchers.IO){try{f.copyTo(File(filesDir,"custom-font.otf"),overwrite=true);loadCustomFont()}catch(e:Exception){null}};if(family!=null){customFamily=family;fontChoice=5;prefs.edit().putInt("fontChoice",5).apply()}}}){Text((if(arabic)"خط مستورد " else "Imported font ")+(i+1))}}
          ((if(arabic)listOf("النظام","نسخي","بسيط","أحادي","El Messiri")else listOf("System","Serif","Sans","Monospace","El Messiri"))+if(customFamily!=null)listOf(if(arabic)"الخط المستورد" else "Imported font")else emptyList()).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==i,{fontChoice=i;prefs.edit().putInt("fontChoice",i).apply()});Text(n)}}
+         Text(if(arabic)"انتقال التبويبات" else "Tab transition")
+         Row(Modifier.horizontalScroll(rememberScrollState())){(if(arabic)listOf("عادي","تلاشي","تكبير","انزلاق")else listOf("Normal","Fade","Scale","Slide")).forEachIndexed{i,n->FilterChip(tabEffect==i,{tabEffect=i;prefs.edit().putInt("tabEffect",i).apply()},{Text(n)})}}
          Text(if(arabic)"تأثير العنوان" else "Title effect")
          (if(arabic)listOf("خط متحرك","تلاشي","نبض","موجة","ميلان")else listOf("Underline","Fade","Pulse","Wave","Tilt")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(titleStyle==i,{titleStyle=i;prefs.edit().putInt("titleStyle",i).apply()});Text(n)}}
          if(panoramic){
@@ -654,6 +678,9 @@ class MainActivity : ComponentActivity() {
   var toolSize by remember{mutableFloatStateOf(prefs.getFloat("toolSize",10f))}
   var continuous by remember{mutableStateOf(prefs.getBoolean("continuous",false))}
   var selectionMode by remember{mutableStateOf(false)}
+  var richEpub by remember{mutableStateOf(false)}
+  val epub=book.name.endsWith(".epub",true)
+  if(richEpub)EpubRichDialog(book.path,arabic){richEpub=false}
   val speaker=remember{ReaderSpeaker(this@MainActivity)}
   DisposableEffect(speaker){onDispose{speaker.close()}}
   DisposableEffect(Unit){val old=window.attributes.screenBrightness;onDispose{window.attributes=window.attributes.apply{screenBrightness=old}}}
@@ -730,6 +757,7 @@ class MainActivity : ComponentActivity() {
     if(toolsOpen) BookTools(arabic,book.name,chunks[state.currentPage.coerceIn(0,chunks.lastIndex)],{toolsOpen=false})
     if(highlightOpen)AlertDialog(onDismissRequest={highlightOpen=false},title={Text(if(arabic)"تظليل عبارة" else "Highlight phrase")},text={Column{
      OutlinedTextField(highlight,{highlight=it})
+     TextButton(onClick={val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;highlight=clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty().take(500)}){Text(if(arabic)"تظليل النص المنسوخ" else "Use copied text")}
      Row{markColors.forEachIndexed{i,c->FilterChip(markColor==i,{markColor=i},{Box(Modifier.size(18.dp).background(c,RoundedCornerShape(4.dp)))})}}
     }},confirmButton={TextButton(enabled=highlight.isNotBlank(),onClick={highlights=highlights+(highlight.trim().take(500) to markColor);ReaderExtras.saveHighlights(prefs,book.path,highlights);highlight="";highlightOpen=false}){Text(if(arabic)"حفظ" else "Save")}})
     if(annotationOpen)AlertDialog(onDismissRequest={annotationOpen=false},title={Text(if(arabic)"العلامات والملاحظات والتظليل" else "Annotations")},text={LazyColumn(Modifier.heightIn(max=380.dp)){
@@ -837,6 +865,7 @@ class MainActivity : ComponentActivity() {
        TextButton(onClick={effect=(effect+1)%4;prefs.edit().putInt("effect",effect).apply()}){Text((if(arabic)"تأثير: " else "Effect: ")+(if(arabic)listOf("بدون","تلاشي","تكبير","ورق 3D")else listOf("None","Fade","Scale","3D"))[effect])}
        TextButton(onClick={readerSettings=true}){Text(if(arabic)"المظهر" else "Appearance")}
        if(!comic && (!pdf || Build.VERSION.SDK_INT>=35))TextButton(onClick={searchOpen=true}){Text(if(arabic)"بحث" else "Search")}
+       if(epub)TextButton(onClick={richEpub=true}){Text(if(arabic)"EPUB الأصلي والفهرس" else "EPUB layout and contents")}
        TextButton(onClick={annotationOpen=true}){Text(if(arabic)"علامات وملاحظات" else "Annotations")}
        if(!pdf){TextButton(onClick={selectionMode=!selectionMode}){Text(if(selectionMode){if(arabic)"إنهاء التحديد" else "End selection"}else{if(arabic)"تحديد النص" else "Select text"})};TextButton(onClick={speaker.toggle(chunks[state.currentPage],arabic)}){Text(if(arabic)"قراءة صوتية" else "Read aloud")};TextButton(onClick={toolsOpen=true}){Text(if(arabic)"أدوات" else "Tools")};TextButton(onClick={highlightOpen=true}){Text(if(arabic)"تظليل" else "Highlight")}}
        TextButton(onClick={noteOpen=true}){Text(if(arabic)"ملاحظة" else "Note")}
@@ -941,6 +970,9 @@ class MainActivity : ComponentActivity() {
    val ext=book.name.substringAfterLast('.').lowercase()
    if(ext=="pdf"){if(Build.VERSION.SDK_INT>=35 && ReaderExtras.pdfMatches(book.path,query,true).isNotEmpty())matches.add(book.path);continue}
    if(ext=="cbz")continue
+   val cached=try{libraryIndex.cached(book.path,book.modified,book.size)}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){null}
+   if(cached!=null && cached.contains(query,true)){matches.add(book.path);continue}
+   if(cached==null){try{val sample=readSample(book);libraryIndex.saveContent(book.path,book.modified,book.size,sample);if(sample.contains(query,true)){matches.add(book.path);continue}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){}}
    val found=try{
     if(ext in ExtraBooks.extensions)ExtraBooks.read(File(book.path),1000000).contains(query,true) else if(ext=="epub")java.util.zip.ZipFile(book.path).use{zip->zip.entries().asSequence().filter{!it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","htm","xhtml")}.take(300).any{entry->coroutineContext.ensureActive();zip.getInputStream(entry).bufferedReader().use{reader->val buf=CharArray(200000);val n=reader.read(buf);n>0 && android.text.Html.fromHtml(String(buf,0,n),0).toString().contains(query,true)}}}
     else File(book.path).bufferedReader().use{reader->val buf=CharArray(16384);var tail="";var hit=false;while(!hit){coroutineContext.ensureActive();val n=reader.read(buf);if(n<0)break;val part=tail+String(buf,0,n);hit=part.contains(query,true);tail=part.takeLast((query.length-1).coerceAtLeast(0))};hit}
