@@ -19,8 +19,9 @@ class ReadingWidget:AppWidgetProvider(){
    val views=RemoteViews(context.packageName,R.layout.reading_widget)
    views.setTextViewText(R.id.widget_goal,if(arabic)"القراءة اليوم: $daily / $goal دقيقة" else "Today: $daily / $goal min")
    views.setProgressBar(R.id.widget_progress,goal,daily.coerceIn(0,goal),false)
-   views.setTextViewText(R.id.widget_open,if(arabic)"فتح أقلام" else "Open AQLAM")
-   val intent=Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+   val recent=try{org.json.JSONArray(context.getSharedPreferences("mira",Context.MODE_PRIVATE).getString("recent","[]")?:"[]").optString(0)}catch(e:Exception){""}
+   views.setTextViewText(R.id.widget_open,if(recent.isNotBlank())java.io.File(recent).name else if(arabic)"فتح أقلام" else "Open AQLAM")
+   val intent=Intent(context,MainActivity::class.java).putExtra("open_book",recent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
    val pending=PendingIntent.getActivity(context,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
    views.setOnClickPendingIntent(R.id.widget_open,pending)
    views.setOnClickPendingIntent(R.id.widget_root,pending)
