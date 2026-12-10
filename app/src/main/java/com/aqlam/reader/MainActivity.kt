@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
    var autoMode by remember{mutableIntStateOf(prefs.getInt("autoMode",0).coerceIn(0,3))}
    var pendingBook by remember{mutableStateOf(intent.getStringExtra("open_book"))}
    LaunchedEffect(books,pendingBook){pendingBook?.let{path->books.firstOrNull{it.path==path}?.let{reader=it;pendingBook=null}}}
-   LaunchedEffect(Unit){while(true){val completed=withContext(Dispatchers.IO){downloads.collect()};if(completed)scan();kotlinx.coroutines.delay(2000)}}
+   LaunchedEffect(Unit){while(true){if(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){val completed=withContext(Dispatchers.IO){downloads.collect()};if(completed)scan()};kotlinx.coroutines.delay(3000)}}
    var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())?.toSet() ?: emptySet()) }
    var recent by remember { mutableStateOf(loadPaths(prefs.getString("recent","[]") ?: "[]")) }
    var favoriteShelf by remember { mutableStateOf(prefs.getString("favoriteShelf","") ?: "") }
@@ -202,7 +202,7 @@ class MainActivity : ComponentActivity() {
    var homeOrder by remember{mutableStateOf(loadPaths(prefs.getString("homeOrder","[]")?:"[]").let{it+listOf("stats","current","recent","favorites","shelf").filterNot{n->n in it}})}
    var hiddenHome by remember{mutableStateOf(prefs.getStringSet("hiddenHome",emptySet())?.toSet()?:emptySet())}
    var homeSettings by remember{mutableStateOf(false)}
-   var titleStyle by remember{mutableIntStateOf(prefs.getInt("titleStyle",0).coerceIn(0,4))}
+   var titleStyle by remember{mutableIntStateOf(prefs.getInt("titleStyle",0).coerceIn(0,6))}
    var fontChoice by remember{mutableIntStateOf(prefs.getInt("fontChoice",4).coerceIn(0,5))}
    var fontImportStatus by remember{mutableStateOf("")}
    var fontFiles by remember{mutableStateOf(File(filesDir,"fonts").listFiles()?.sortedBy{it.lastModified()}?.toList()?:emptyList())}
@@ -279,7 +279,8 @@ class MainActivity : ComponentActivity() {
       Box(contentAlignment=Alignment.Center) {
        val ink=MaterialTheme.colorScheme.primary
        Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,color=ink.copy(alpha=.2f),modifier=Modifier.graphicsLayer{translationY=if(effects) 3f+phase*3f else 0f})
-       Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,color=ink,modifier=Modifier.graphicsLayer{if(effects){when(titleStyle){1->alpha=.55f+.45f*phase;2->{scaleX=1f+.08f*phase;scaleY=scaleX};3->translationY=4f*kotlin.math.sin(phase*6.28f);4->rotationZ=(phase-.5f)*5f}}})
+       Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,color=ink,modifier=Modifier.graphicsLayer{if(effects){when(titleStyle){1->alpha=.55f+.45f*phase;2->{scaleX=1f+.08f*phase;scaleY=scaleX};3->translationY=4f*kotlin.math.sin(phase*6.28f);4->rotationZ=(phase-.5f)*5f;6->alpha=.75f+.25f*phase}}})
+       if(effects && (titleStyle==5||titleStyle==6))Canvas(Modifier.width(180.dp).height(48.dp)){if(titleStyle==5){for(i in 0..17){val x=size.width*(i+.5f)/18;val y=size.height*(.18f+.64f*((i*7%17)/17f));val a=(.15f+.5f*(1f-abs((i%6)/6f-phase))).coerceIn(.1f,.7f);drawCircle(ink.copy(alpha=a),1.5f+phase*1.5f,Offset(x,y))}}else{drawOval(Brush.radialGradient(listOf(ink.copy(alpha=.2f*phase),Color.Transparent),center=Offset(size.width/2,size.height/2),radius=size.width/2))}}
        if(effects && titleStyle==0) Canvas(Modifier.width(180.dp).height(48.dp)){val y=size.height*.92f;drawLine(ink.copy(alpha=.8f),Offset(size.width*(.5f-.45f*phase),y),Offset(size.width*(.5f+.45f*phase),y),2f)}
       }
       Text("by MOKHALAD", fontSize=12.sp)
@@ -335,7 +336,7 @@ class MainActivity : ComponentActivity() {
          Text(if(arabic)"انتقال التبويبات" else "Tab transition")
          Row(Modifier.horizontalScroll(rememberScrollState())){(if(arabic)listOf("عادي","تلاشي","تكبير","انزلاق")else listOf("Normal","Fade","Scale","Slide")).forEachIndexed{i,n->FilterChip(tabEffect==i,{tabEffect=i;prefs.edit().putInt("tabEffect",i).apply()},{Text(n)})}}
          Text(if(arabic)"تأثير العنوان" else "Title effect")
-         (if(arabic)listOf("خط متحرك","تلاشي","نبض","موجة","ميلان")else listOf("Underline","Fade","Pulse","Wave","Tilt")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(titleStyle==i,{titleStyle=i;prefs.edit().putInt("titleStyle",i).apply()});Text(n)}}
+         (if(arabic)listOf("خط متحرك","تلاشي","نبض","موجة","ميلان","نقاط مضيئة","وهج")else listOf("Underline","Fade","Pulse","Wave","Tilt","Glowing dots","Glow")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(titleStyle==i,{titleStyle=i;prefs.edit().putInt("titleStyle",i).apply()});Text(n)}}
          if(panoramic){
           Text(if(arabic)"قص الصورة البانورامية" else "Panorama crop")
           val preview by produceState<Bitmap?>(null,bgRevision){value=withContext(Dispatchers.IO){android.graphics.BitmapFactory.decodeFile(File(filesDir,"bg6").path,android.graphics.BitmapFactory.Options().apply{inSampleSize=4})}}
@@ -581,6 +582,12 @@ class MainActivity : ComponentActivity() {
   val arr=data.optJSONObject("query")?.optJSONArray("search") ?: JSONArray()
   return List(arr.length()){i->val o=arr.getJSONObject(i);OnlineBook(o.optString("title"),"Wikisource",android.text.Html.fromHtml(o.optString("snippet"),0).toString(),"https://"+host+"/?curid="+o.optLong("pageid"),"","","")}
  }
+ private fun archiveBooks(query:String):List<OnlineBook>{
+  val terms=query.trim().replace(Regex("[^\\p{L}\\p{N} ._-]")," ").take(100)
+  val q=java.net.URLEncoder.encode("mediatype:texts AND collection:opensource AND ("+terms+")","UTF-8")
+  val arr=getJson("https://archive.org/advancedsearch.php?q="+q+"&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=year&rows=15&output=json").optJSONObject("response")?.optJSONArray("docs")?:JSONArray()
+  return (0 until arr.length()).mapNotNull{i->val o=arr.optJSONObject(i)?:return@mapNotNull null;val id=o.optString("identifier");if(!id.matches(Regex("[a-zA-Z0-9._-]+")))null else OnlineBook(o.optString("title"),o.optString("creator"),"Internet Archive • check access and rights at source","https://archive.org/details/"+id,"https://archive.org/services/img/"+id,"",o.optString("year"))}
+ }
  @Composable private fun OnlineBooks(arabic:Boolean,opacity:Float,library:File,downloads:BookDownloads,onDownloaded:()->Unit) {
   var query by remember { mutableStateOf("science") }
   var submitted by remember { mutableStateOf(query) }
@@ -596,13 +603,13 @@ class MainActivity : ComponentActivity() {
   val scope=rememberCoroutineScope()
   LaunchedEffect(submitted,mode,revision) {
    loading=true;error=false;results=emptyList()
-   try { results=withContext(Dispatchers.IO){if(mode==1) freeBooks(submitted) else if(mode==3) wikiBooks(submitted,arabic) else if(mode==4) openLibrary(submitted,false) else if(mode==5) onlineSearch(submitted,false) else { val primary=try { onlineSearch(submitted,mode==2) } catch(e:Exception){emptyList()};if(primary.isNotEmpty()) primary else openLibrary(submitted,mode==2) }} }
+   try { results=withContext(Dispatchers.IO){if(mode==1) freeBooks(submitted) else if(mode==3) wikiBooks(submitted,arabic) else if(mode==4) openLibrary(submitted,false) else if(mode==5) onlineSearch(submitted,false) else if(mode==6) archiveBooks(submitted) else { val primary=try { onlineSearch(submitted,mode==2) } catch(e:Exception){emptyList()};if(primary.isNotEmpty()) primary else openLibrary(submitted,mode==2) }} }
    catch(e:kotlinx.coroutines.CancellationException){throw e} catch(e:Exception){error=true} finally {loading=false}
   }
   Text(if(arabic) "اكتشف كتباً من الإنترنت" else "Discover books online",style=MaterialTheme.typography.titleLarge)
   OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text(if(arabic) "المجال أو اسم الكتاب" else "Topic or title")})
   Button(onClick={submitted=query.trim().ifEmpty{"science"};revision++}){Text(if(arabic) "بحث" else "Search")}
-  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) { (if(arabic) listOf("اقتراحات","Gutenberg","الأحدث","ويكي مصدر","Open Library","Google Books") else listOf("Suggested","Gutenberg","Latest","Wikisource","Open Library","Google Books")).forEachIndexed { i,label -> FilterChip(selected=mode==i,onClick={mode=i},label={Text(label)}) } }
+  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) { (if(arabic) listOf("اقتراحات","Gutenberg","الأحدث","ويكي مصدر","Open Library","Google Books","Internet Archive") else listOf("Suggested","Gutenberg","Latest","Wikisource","Open Library","Google Books","Internet Archive")).forEachIndexed { i,label -> FilterChip(selected=mode==i,onClick={mode=i},label={Text(label)}) } }
   if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
   if(error) TextButton(onClick={revision++}){Text(if(arabic) "تعذر الاتصال • إعادة المحاولة" else "Connection failed • Retry")}
   if(!loading && !error && results.isEmpty()) Text(if(arabic) "لا توجد نتائج" else "No results")

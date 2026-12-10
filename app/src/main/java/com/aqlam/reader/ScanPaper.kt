@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
   if(arabicMode){
    scope.launch{try{
     require(modelReady)
-    val text=withContext(Dispatchers.Default){val tess=com.googlecode.tesseract.android.TessBaseAPI();try{require(tess.init(tessDir.absolutePath,"ara"));tess.setImage(bitmap);tess.utF8Text.orEmpty()}finally{tess.recycle()}}
+    val text=withContext(Dispatchers.Default){val tess=com.googlecode.tesseract.android.TessBaseAPI();try{require(tess.init(tessDir.absolutePath,"ara"));tess.setImage(bitmap);tess.getUTF8Text().orEmpty()}finally{tess.recycle()}}
     content=(content+"\n"+text).trim();if(text.isBlank())error=if(arabic)"لا يوجد نص" else "No text"
    }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){error=if(arabic)"تعذر التعرف العربي" else "Arabic OCR failed"}catch(e:LinkageError){error="OCR engine unavailable"}finally{busy=false}}
    return

@@ -4,7 +4,7 @@ import androidx.room.*
 @Entity(tableName="books")
 internal data class IndexedBook(@PrimaryKey val path:String,val title:String,val size:Long,val modified:Long,val sample:String?=null)
 @Dao internal interface BookIndexDao{
- @Query("SELECT * FROM books") suspend fun all():List<IndexedBook>
+ @Query("SELECT path,title,size,modified,NULL AS sample FROM books") suspend fun all():List<IndexedBook>
  @Query("SELECT sample FROM books WHERE path=:path AND modified=:modified AND size=:size") suspend fun cached(path:String,modified:Long,size:Long):String?
  @Query("UPDATE books SET sample=:sample WHERE path=:path AND modified=:modified AND size=:size") suspend fun save(path:String,modified:Long,size:Long,sample:String)
  @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun put(books:List<IndexedBook>)
