@@ -101,6 +101,9 @@ class MainActivity : ComponentActivity() {
    input.use{src->temp.outputStream().use{dst->val buffer=ByteArray(8192);var total=0;while(true){val n=src.read(buffer);if(n<0)break;total+=n;require(total<=10000000);dst.write(buffer,0,n)}}}
    val typeface=android.graphics.Typeface.createFromFile(temp)
    val folder=File(filesDir,"fonts").apply{mkdirs()};val stored=File(folder,UUID.randomUUID().toString()+".otf");temp.copyTo(stored);require(temp.renameTo(File(filesDir,"custom-font.otf")))
+   val name=try{contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{c->if(c.moveToFirst())c.getString(0)else null}}catch(e:Exception){null}
+   val label=name?.substringBeforeLast('.')?.take(100)?.takeIf{it.isNotBlank()}?:"Imported font"
+   getSharedPreferences("mira",MODE_PRIVATE).edit().putString("fontLabel:"+stored.name,label).putString("activeFontFile",stored.name).putString("activeFontLabel",label).apply()
    androidx.compose.ui.text.font.FontFamily(typeface)
   }catch(e:Exception){null}finally{temp.delete()}
  }
@@ -227,11 +230,14 @@ class MainActivity : ComponentActivity() {
    var titleStyle by remember{mutableIntStateOf(prefs.getInt("titleStyle",0).coerceIn(0,6))}
    var fontChoice by remember{mutableIntStateOf(prefs.getInt("fontChoice",4).coerceIn(0,5))}
    var fontImportStatus by remember{mutableStateOf("")}
+   var activeFontLabel by remember{mutableStateOf(prefs.getString("activeFontLabel","")?:"")}
+   var activeFontFile by remember{mutableStateOf(prefs.getString("activeFontFile","")?:"")}
+   var licenseDialog by remember{mutableStateOf(false)}
    var fontFiles by remember{mutableStateOf(File(filesDir,"fonts").listFiles()?.sortedBy{it.lastModified()}?.toList()?:emptyList())}
    val fontPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
     if(uri!=null)scope.launch{
      val loaded=withContext(Dispatchers.IO){importCustomFont(uri)}
-     if(loaded!=null){customFamily=loaded;fontFiles=File(filesDir,"fonts").listFiles()?.sortedBy{it.lastModified()}?.toList()?:emptyList();fontChoice=5;prefs.edit().putInt("fontChoice",5).apply();fontImportStatus=if(arabic)"تم استيراد الخط" else "Font imported"}
+     if(loaded!=null){customFamily=loaded;activeFontLabel=prefs.getString("activeFontLabel","")?:"";activeFontFile=prefs.getString("activeFontFile","")?:"";fontFiles=File(filesDir,"fonts").listFiles()?.sortedBy{it.lastModified()}?.toList()?:emptyList();fontChoice=5;prefs.edit().putInt("fontChoice",5).apply();fontImportStatus=if(arabic)"تم استيراد الخط وتعيينه للواجهة" else "Font imported and applied"}
      else fontImportStatus=if(arabic)"تعذر فتح الخط" else "Unable to load font"
     }
    }
@@ -337,47 +343,67 @@ class MainActivity : ComponentActivity() {
        }
        Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().fillMaxHeight().graphicsLayer{val d=abs(pager.currentPage-page+pager.currentPageOffsetFraction).coerceIn(0f,1f);when(tabEffect){1->alpha=1f-.65f*d;2->{scaleX=1f-.1f*d;scaleY=scaleX};3->translationY=40f*d}}.then(if(page==1 || page==2) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(page==3) { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){DownloadPanel(downloads,arabic,Modifier.weight(1f));ScanPaper(arabic,library,Modifier.weight(1f)){scan()}}; OnlineBooks(arabic,opacity,library,downloads){scan()} } else if(page==4) {
-         Text(if(arabic) "تخصيص MIRA" else "MIRA customization",style=MaterialTheme.typography.headlineSmall)
-         OutlinedButton(onClick={homeSettings=true}){Text(if(arabic)"ترتيب أقسام الرئيسية" else "Arrange home sections")}
-         if(homeSettings)HomeOrderDialog(arabic,homeOrder,hiddenHome,{order,hidden->homeOrder=order;hiddenHome=hidden;prefs.edit().putString("homeOrder",JSONArray(order).toString()).putStringSet("hiddenHome",hidden).apply()},{homeSettings=false})
-         Row{OutlinedButton(onClick={backupPicker.launch("AQLAM-backup.json")}){Text(if(arabic)"نسخ البيانات" else "Data backup")};TextButton(onClick={restorePicker.launch(arrayOf("application/json","text/plain"))}){Text(if(arabic)"استعادة" else "Restore")}}
-         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){OutlinedButton(enabled=!archiveBusy,onClick={archiveSave.launch("AQLAM-full-backup.zip")},modifier=Modifier.weight(1f)){Text(if(arabic)"نسخة شاملة" else "Full backup")};OutlinedButton(enabled=!archiveBusy,onClick={archiveOpen.launch(arrayOf("application/zip","application/octet-stream"))},modifier=Modifier.weight(1f)){Text(if(arabic)"استعادة شاملة" else "Full restore")}}
-         if(archiveBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
-         Row(verticalAlignment=Alignment.CenterVertically) { Text("العربية",Modifier.weight(1f)); Switch(arabic,{arabic=it;prefs.edit().putBoolean("arabic",it).apply()}) }
-         Row(verticalAlignment=Alignment.CenterVertically) { Text(if(arabic) "الوضع الليلي" else "Dark mode",Modifier.weight(1f)); Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()}) }
-         Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic)"خلفية موحدة" else "Unified background",Modifier.weight(1f));Switch(unified,{unified=it;if(it)panoramic=false;prefs.edit().putBoolean("unified",it).putBoolean("panoramic",panoramic).apply()})}
+         Text(if(arabic)"الإعدادات" else "Settings",style=MaterialTheme.typography.headlineSmall)
+         Text(if(arabic)"تخصيص أقلام" else "Personalize AQLAM",style=MaterialTheme.typography.bodySmall)
+         SettingsSection(if(arabic)"المظهر والثيم والخلفيات" else "Appearance, theme & backgrounds"){
+          Row(verticalAlignment=Alignment.CenterVertically) { Text(if(arabic) "الوضع الليلي" else "Dark mode",Modifier.weight(1f)); Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()}) }
+          Text(if(arabic)"لون الثيم" else "Theme color")
+          var expanded by remember { mutableStateOf(false) }
+         Box { Button(onClick={expanded=true}) { Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(18.dp).background(colors[theme])); Spacer(Modifier.width(8.dp)); Text(names[theme]) } }; DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) { names.forEachIndexed { i,n -> DropdownMenuItem(text={Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(22.dp).background(colors[i])); Spacer(Modifier.width(12.dp)); Text(n) }},onClick={theme=i;expanded=false;prefs.edit().putInt("theme",i).apply()}) } } }
+          HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+          Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic)"خلفية موحدة" else "Unified background",Modifier.weight(1f));Switch(unified,{unified=it;if(it)panoramic=false;prefs.edit().putBoolean("unified",it).putBoolean("panoramic",panoramic).apply()})}
          TextButton(onClick={bgTarget=7;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic)"اختيار الخلفية الموحدة" else "Choose unified image")}
-         Text(if(arabic)"استدارة البطاقات" else "Card corners");Slider(cardCorners,{cardCorners=it;prefs.edit().putFloat("cardCorners",it).apply()},valueRange=0f..30f)
-         Text(if(arabic)"حجم الأغلفة" else "Cover size")
-         Slider(coverSize,{coverSize=it;prefs.edit().putFloat("coverSize",it).apply()},valueRange=90f..200f)
-         Text(if(arabic) "شفافية البطاقات" else "Card opacity")
-         Slider(value=opacity,onValueChange={opacity=it;prefs.edit().putFloat("opacity",it).apply()},valueRange=.15f..1f)
-         Row(verticalAlignment=Alignment.CenterVertically) { Text(if(arabic) "تأثيرات العنوان والتبويبات" else "Title and tab effects",Modifier.weight(1f));Switch(effects,{effects=it;prefs.edit().putBoolean("effects",it).apply()}) }
-         Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic) "خلفية بانورامية" else "Panoramic background",Modifier.weight(1f));Switch(panoramic,{panoramic=it;if(it)unified=false;prefs.edit().putBoolean("panoramic",it).putBoolean("unified",unified).apply()})}
+          Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic) "خلفية بانورامية" else "Panoramic background",Modifier.weight(1f));Switch(panoramic,{panoramic=it;if(it)unified=false;prefs.edit().putBoolean("panoramic",it).putBoolean("unified",unified).apply()})}
          TextButton(onClick={bgTarget=6;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "اختيار الصورة البانورامية" else "Choose panoramic image")}
          tabs.forEachIndexed { i,label -> Row(verticalAlignment=Alignment.CenterVertically) { Text(label,Modifier.weight(1f));TextButton(onClick={bgTarget=backgroundSlot(i);bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "صورة" else "Image")};TextButton(onClick={File(filesDir,"bg"+backgroundSlot(i)).delete();bgRevision++}){Text(if(arabic) "إزالة" else "Remove")} } }
-         Text(if(arabic)"خط التطبيق" else "App font")
-         OutlinedButton(onClick={fontPicker.launch(arrayOf("*/*"))}){Text(if(arabic)"استيراد خط مرخص OTF / TTF" else "Import licensed OTF / TTF")}
-         if(fontImportStatus.isNotBlank())Text(fontImportStatus,style=MaterialTheme.typography.labelSmall)
-         fontFiles.forEachIndexed{i,f->TextButton(onClick={scope.launch{val family=withContext(Dispatchers.IO){try{f.copyTo(File(filesDir,"custom-font.otf"),overwrite=true);loadCustomFont()}catch(e:Exception){null}};if(family!=null){customFamily=family;fontChoice=5;prefs.edit().putInt("fontChoice",5).apply()}}}){Text((if(arabic)"خط مستورد " else "Imported font ")+(i+1))}}
-         ((if(arabic)listOf("النظام","نسخي","بسيط","أحادي","El Messiri")else listOf("System","Serif","Sans","Monospace","El Messiri"))+if(customFamily!=null)listOf(if(arabic)"الخط المستورد" else "Imported font")else emptyList()).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==i,{fontChoice=i;prefs.edit().putInt("fontChoice",i).apply()});Text(n)}}
-         Text(if(arabic)"انتقال التبويبات" else "Tab transition")
-         Row(Modifier.horizontalScroll(rememberScrollState())){(if(arabic)listOf("عادي","تلاشي","تكبير","انزلاق")else listOf("Normal","Fade","Scale","Slide")).forEachIndexed{i,n->FilterChip(tabEffect==i,{tabEffect=i;prefs.edit().putInt("tabEffect",i).apply()},{Text(n)})}}
-         Text(if(arabic)"تأثير العنوان" else "Title effect")
-         (if(arabic)listOf("خط متحرك","تلاشي","نبض","موجة","ميلان","نقاط مضيئة","وهج")else listOf("Underline","Fade","Pulse","Wave","Tilt","Glowing dots","Glow")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(titleStyle==i,{titleStyle=i;prefs.edit().putInt("titleStyle",i).apply()});Text(n)}}
-         if(panoramic){
+          if(panoramic){
           Text(if(arabic)"قص الصورة البانورامية" else "Panorama crop")
           val preview by produceState<Bitmap?>(null,bgRevision){value=withContext(Dispatchers.IO){android.graphics.BitmapFactory.decodeFile(File(filesDir,"bg6").path,android.graphics.BitmapFactory.Options().apply{inSampleSize=4})}}
           preview?.let{bmp->val cropped=remember(bmp,cropHeight,cropY){val h=(bmp.height*cropHeight).toInt().coerceIn(1,bmp.height);Bitmap.createBitmap(bmp,0,((bmp.height-h)*cropY).toInt(),bmp.width,h)};Image(cropped.asImageBitmap(),null,Modifier.fillMaxWidth().height(100.dp),contentScale=ContentScale.Fit)}
           Text(if(arabic)"ارتفاع القص" else "Crop height");Slider(cropHeight,{cropHeight=it;prefs.edit().putFloat("cropHeight",it).apply()},valueRange=.15f..1f)
           Text(if(arabic)"موضع القص" else "Crop position");Slider(cropY,{cropY=it;prefs.edit().putFloat("cropY",it).apply()})
          }
-         Text(if(arabic) "تعتيم الخلفية" else "Background dim")
+          Text(if(arabic) "تعتيم الخلفية" else "Background dim")
          Slider(dim,{dim=it;prefs.edit().putFloat("bgDim",it).apply()})
          Text(if(arabic) "تمويه الخلفية" else "Background blur")
          Slider(blur,{blur=it;prefs.edit().putFloat("bgBlur",it).apply()},valueRange=0f..24f)
-         var expanded by remember { mutableStateOf(false) }
-         Box { Button(onClick={expanded=true}) { Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(18.dp).background(colors[theme])); Spacer(Modifier.width(8.dp)); Text(names[theme]) } }; DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) { names.forEachIndexed { i,n -> DropdownMenuItem(text={Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(22.dp).background(colors[i])); Spacer(Modifier.width(12.dp)); Text(n) }},onClick={theme=i;expanded=false;prefs.edit().putInt("theme",i).apply()}) } } }
+         }
+         SettingsSection(if(arabic)"الخطوط" else "Typography"){
+          Text(if(arabic)"الخط الحالي" else "Current font",style=MaterialTheme.typography.labelLarge)
+         Text(if(fontChoice==5&&activeFontLabel.isNotBlank())activeFontLabel else listOf("System","Serif","Sans","Monospace","El Messiri","Imported font")[fontChoice],style=MaterialTheme.typography.titleMedium)
+         OutlinedButton(onClick={licenseDialog=true},modifier=Modifier.fillMaxWidth()){Text(if(arabic)"استيراد خط OTF / TTF وتعيينه" else "Import OTF / TTF and apply")}
+         if(licenseDialog)AlertDialog(onDismissRequest={licenseDialog=false},title={Text(if(arabic)"ترخيص الخط" else "Font license")},text={Text(if(arabic)"استورد الخط فقط إذا كان لديك ترخيص يسمح باستخدامه في التطبيق. يُحفظ الخط محلياً على جهازك." else "Import only a font licensed for use in this app. It is stored locally on your device.")},confirmButton={TextButton(onClick={licenseDialog=false;fontPicker.launch(arrayOf("*/*"))}){Text(if(arabic)"لدي ترخيص • اختيار الخط" else "Licensed • Choose font")}},dismissButton={TextButton(onClick={licenseDialog=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
+         if(fontImportStatus.isNotBlank())Text(fontImportStatus,style=MaterialTheme.typography.labelSmall)
+         (if(arabic)listOf("النظام","نسخي","بسيط","أحادي","El Messiri")else listOf("System","Serif","Sans","Monospace","El Messiri")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==i,{fontChoice=i;prefs.edit().putInt("fontChoice",i).apply()});Text(n,fontFamily=family(i))}}
+         if(customFamily!=null)Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==5,{fontChoice=5;prefs.edit().putInt("fontChoice",5).apply()});Text(activeFontLabel.ifBlank{if(arabic)"الخط المستورد" else "Imported font"},fontFamily=customFamily)}
+         if(fontFiles.isNotEmpty())Text(if(arabic)"الخطوط المحفوظة على الجهاز" else "Locally saved fonts",style=MaterialTheme.typography.labelLarge)
+         fontFiles.forEachIndexed{i,f->val label=prefs.getString("fontLabel:"+f.name,null)?:(if(arabic)"خط مستورد " else "Imported font ")+(i+1);TextButton(onClick={scope.launch{val chosen=withContext(Dispatchers.IO){try{f.copyTo(File(filesDir,"custom-font.otf"),overwrite=true);loadCustomFont()}catch(e:Exception){null}};if(chosen!=null){customFamily=chosen;activeFontLabel=label;activeFontFile=f.name;fontChoice=5;prefs.edit().putInt("fontChoice",5).putString("activeFontLabel",label).putString("activeFontFile",f.name).apply()}}},modifier=Modifier.fillMaxWidth()){Text((if(activeFontFile==f.name&&fontChoice==5)"✓ " else "")+label)}}
+         }
+         SettingsSection(if(arabic)"البطاقات والمكتبة" else "Cards & library"){
+          Text(if(arabic)"استدارة البطاقات" else "Card corners");Slider(cardCorners,{cardCorners=it;prefs.edit().putFloat("cardCorners",it).apply()},valueRange=0f..30f)
+         Text(if(arabic)"حجم الأغلفة" else "Cover size")
+         Slider(coverSize,{coverSize=it;prefs.edit().putFloat("coverSize",it).apply()},valueRange=90f..200f)
+         Text(if(arabic) "شفافية البطاقات" else "Card opacity")
+         Slider(value=opacity,onValueChange={opacity=it;prefs.edit().putFloat("opacity",it).apply()},valueRange=.15f..1f)
+          Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic)"عرض بطاقات الكتب" else "Book grid view",Modifier.weight(1f));Switch(grid,{grid=it;prefs.edit().putBoolean("grid",it).apply()})}
+         }
+         SettingsSection(if(arabic)"الرئيسية والتأثيرات" else "Home & motion"){
+          OutlinedButton(onClick={homeSettings=true}){Text(if(arabic)"ترتيب أقسام الرئيسية" else "Arrange home sections")}
+         if(homeSettings)HomeOrderDialog(arabic,homeOrder,hiddenHome,{order,hidden->homeOrder=order;hiddenHome=hidden;prefs.edit().putString("homeOrder",JSONArray(order).toString()).putStringSet("hiddenHome",hidden).apply()},{homeSettings=false})
+          Row(verticalAlignment=Alignment.CenterVertically) { Text(if(arabic) "تأثيرات العنوان والتبويبات" else "Title and tab effects",Modifier.weight(1f));Switch(effects,{effects=it;prefs.edit().putBoolean("effects",it).apply()}) }
+          Text(if(arabic)"انتقال التبويبات" else "Tab transition")
+         Row(Modifier.horizontalScroll(rememberScrollState())){(if(arabic)listOf("عادي","تلاشي","تكبير","انزلاق")else listOf("Normal","Fade","Scale","Slide")).forEachIndexed{i,n->FilterChip(tabEffect==i,{tabEffect=i;prefs.edit().putInt("tabEffect",i).apply()},{Text(n)})}}
+         Text(if(arabic)"تأثير العنوان" else "Title effect")
+         (if(arabic)listOf("خط متحرك","تلاشي","نبض","موجة","ميلان","نقاط مضيئة","وهج")else listOf("Underline","Fade","Pulse","Wave","Tilt","Glowing dots","Glow")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(titleStyle==i,{titleStyle=i;prefs.edit().putInt("titleStyle",i).apply()});Text(n)}}
+         }
+         SettingsSection(if(arabic)"اللغة" else "Language"){
+          Row(verticalAlignment=Alignment.CenterVertically) { Text("العربية",Modifier.weight(1f)); Switch(arabic,{arabic=it;prefs.edit().putBoolean("arabic",it).apply()}) }
+         }
+         SettingsSection(if(arabic)"النسخ الاحتياطي والاستعادة" else "Backup & restore"){
+          Row{OutlinedButton(onClick={backupPicker.launch("AQLAM-backup.json")}){Text(if(arabic)"نسخ البيانات" else "Data backup")};TextButton(onClick={restorePicker.launch(arrayOf("application/json","text/plain"))}){Text(if(arabic)"استعادة" else "Restore")}}
+         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){OutlinedButton(enabled=!archiveBusy,onClick={archiveSave.launch("AQLAM-full-backup.zip")},modifier=Modifier.weight(1f)){Text(if(arabic)"نسخة شاملة" else "Full backup")};OutlinedButton(enabled=!archiveBusy,onClick={archiveOpen.launch(arrayOf("application/zip","application/octet-stream"))},modifier=Modifier.weight(1f)){Text(if(arabic)"استعادة شاملة" else "Full restore")}}
+         if(archiveBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
+         }
         } else if(page==2) {
          var shelfOrder by remember{mutableStateOf(loadPaths(prefs.getString("shelfOrder","[]") ?: "[]"))}
          val automatic=remember(visibleBooks,arabic,autoShelves,contentCategories,autoMode,metadataRevision,recent){if(autoShelves)visibleBooks.groupBy{book->when(autoMode){1->formatOf(book).uppercase();2->bookAuthor(book).ifBlank{if(arabic)"مؤلف غير معروف" else "Unknown author"};3->when(readingStatus(book,recent)){1->if(arabic)"غير مقروءة" else "Unread";2->if(arabic)"قيد القراءة" else "Reading";else->if(arabic)"مقروءة" else "Finished"};else->contentCategories[book.path] ?: classify(book,arabic)}}.map{(name,members)->Shelf("auto:"+autoMode+":"+name,name,members.map{it.path})}.sortedBy{it.name} else emptyList()}
@@ -879,20 +905,46 @@ class MainActivity : ComponentActivity() {
     val displayed=previewPage ?: state.currentPage
     val progress=if(total<=1)1f else displayed.toFloat()/(total-1)
     if(warmth>0f)Box(Modifier.matchParentSize().background(Color(0xFFFFA040).copy(alpha=warmth)))
-    if(controls) Card(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.displayCutout).padding(toolSize.dp).fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=toolOpacity)),elevation=CardDefaults.cardElevation(defaultElevation=6.dp)) { Box(Modifier.fillMaxWidth().padding(horizontal=8.dp)) {
-     Column(Modifier.fillMaxWidth()) {
+    val toolbarBase=if(pdf){if(invertPdf)Color(0xFF171717)else Color.White}else paperColor
+    val toolbarInk=if(toolbarBase.luminance()>=.179f)Color.Black else Color.White
+    if(controls)Card(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.displayCutout).padding(toolSize.dp).fillMaxWidth(),shape=RoundedCornerShape(16.dp),colors=CardDefaults.cardColors(containerColor=toolbarBase.copy(alpha=toolOpacity.coerceIn(.85f,1f)),contentColor=toolbarInk),elevation=CardDefaults.cardElevation(defaultElevation=6.dp)){
+     Column(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp)){
+      Row(verticalAlignment=Alignment.CenterVertically){
+       ReaderToolButton(ink=toolbarInk,onClick=close){Text(if(arabic)"رجوع" else "Back")}
+       Text(displayTitle(book),Modifier.weight(1f),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,color=toolbarInk,style=MaterialTheme.typography.titleSmall)
+       ReaderToolButton(ink=toolbarInk,onClick={controls=false}){Text("×")}
+      }
+      HorizontalDivider(color=toolbarInk.copy(alpha=.16f))
+      Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
+       ReaderToolButton(ink=toolbarInk,onClick={landscape=!landscape;prefs.edit().putBoolean("landscape",landscape).apply()}){Text(if(landscape){if(arabic)"عمودي الشاشة" else "Auto rotate"}else{if(arabic)"عرض الشاشة" else "Landscape"})}
+       ReaderToolButton(ink=toolbarInk,onClick={dual=!dual;if(dual)vertical=false;prefs.edit().putBoolean("spreadExplicit",dual).putBoolean("vertical",vertical).apply()}){Text(if(dual){if(arabic)"صفحتان" else "Two pages"}else{if(arabic)"صفحة واحدة" else "One page"})}
+       ReaderToolButton(ink=toolbarInk,onClick={vertical=!vertical;prefs.edit().putBoolean("vertical",vertical).apply()}){Text(if(vertical){if(arabic)"تقليب عمودي" else "Vertical pages"}else{if(arabic)"تقليب أفقي" else "Horizontal pages"})}
+       ReaderToolButton(ink=toolbarInk,onClick={effect=(effect+1)%5;prefs.edit().putInt("effect",effect).apply()}){Text((if(arabic)"تأثير: " else "Effect: ")+(if(arabic)listOf("بدون","تلاشي","تكبير","ورق 3D","طيّ الورق")else listOf("None","Fade","Scale","3D","Paper fold"))[effect])}
+       if(pdf)ReaderToolButton(ink=toolbarInk,onClick={invertPdf=!invertPdf;prefs.edit().putBoolean("invertPdf",invertPdf).apply()}){Text(if(arabic)"عكس الألوان" else "Invert colors")}
+       ReaderToolButton(ink=toolbarInk,onClick={readerSettings=true}){Text(if(arabic)"المظهر" else "Appearance")}
+       if(!comic && (!pdf || Build.VERSION.SDK_INT>=35))ReaderToolButton(ink=toolbarInk,onClick={searchOpen=true}){Text(if(arabic)"بحث" else "Search")}
+       if(epub)ReaderToolButton(ink=toolbarInk,onClick={richEpub=true}){Text(if(arabic)"EPUB الأصلي والفهرس" else "EPUB layout and contents")}
+       ReaderToolButton(ink=toolbarInk,onClick={annotationOpen=true}){Text(if(arabic)"علامات وملاحظات" else "Annotations")}
+       if(!pdf){ReaderToolButton(ink=toolbarInk,onClick={selectionMode=!selectionMode}){Text(if(selectionMode){if(arabic)"إنهاء التحديد" else "End selection"}else{if(arabic)"تحديد النص" else "Select text"})};ReaderToolButton(ink=toolbarInk,onClick={speaker.toggle(chunks[state.currentPage],arabic)}){Text(if(arabic)"قراءة صوتية" else "Read aloud")};ReaderToolButton(ink=toolbarInk,onClick={toolsOpen=true}){Text(if(arabic)"أدوات" else "Tools")};ReaderToolButton(ink=toolbarInk,onClick={highlightOpen=true}){Text(if(arabic)"تظليل" else "Highlight")}}
+       ReaderToolButton(ink=toolbarInk,onClick={noteOpen=true}){Text(if(arabic)"ملاحظة" else "Note")}
+       ReaderToolButton(ink=toolbarInk,onClick={markColor=(markColor+1)%4;prefs.edit().putInt("markColor",markColor).apply()}){Box(Modifier.size(22.dp).background(markColors[markColor],RoundedCornerShape(5.dp)))}
+       ReaderToolButton(ink=toolbarInk,onClick={markMode=true;controls=false}){Text(if(arabic)"تحديد موضع" else "Mark position")}
+       ReaderToolButton(ink=toolbarInk,onClick={markers=markers.filterNot{it.substringBefore(":")==state.currentPage.toString()}.toSet();prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply()}){Text(if(arabic)"مسح العلامة" else "Clear mark")}
+      }
+
+      HorizontalDivider(color=toolbarInk.copy(alpha=.16f))
       CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
        Slider(value=displayed.toFloat(),onValueChange={previewPage=it.toInt().coerceIn(0,total-1)},onValueChangeFinished={
         val target=previewPage
         if(target!=null){jumpJob?.cancel();jumpJob=seekScope.launch{try{jump(target)}finally{previewPage=null}}}
-       },valueRange=0f..(total-1).coerceAtLeast(1).toFloat(),enabled=total>1,modifier=Modifier.fillMaxWidth())
+       },valueRange=0f..(total-1).coerceAtLeast(1).toFloat(),enabled=total>1,modifier=Modifier.fillMaxWidth().height(36.dp),colors=SliderDefaults.colors(thumbColor=toolbarInk,activeTrackColor=toolbarInk,inactiveTrackColor=toolbarInk.copy(alpha=.25f)))
       }
       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
        Text((if(arabic)"الصفحة " else "Page ")+ "${displayed+1} / $total",style=MaterialTheme.typography.labelLarge)
        Text("${((displayed+1)*100.0/total).toInt()}%",style=MaterialTheme.typography.labelLarge)
       }
+
      }
-    }
     }
     if(controls&&previewPage!=null){
      val thumbnail by produceState<Bitmap?>(null,book.path,displayed){value=null;if(pdf){kotlinx.coroutines.delay(120);value=withContext(Dispatchers.IO){render(displayed,180).first}}}
@@ -903,28 +955,7 @@ class MainActivity : ComponentActivity() {
       }
      }
     }
-    if(controls) Card(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.displayCutout).padding(toolSize.dp).fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=toolOpacity)),elevation=CardDefaults.cardElevation(defaultElevation=6.dp)){
-     Column(Modifier.padding(6.dp)){
-      Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")};Text(book.name,Modifier.weight(1f),maxLines=1);TextButton(onClick={controls=false}){Text("×")}}
-      Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
-       TextButton(onClick={landscape=!landscape;prefs.edit().putBoolean("landscape",landscape).apply()}){Text(if(landscape){if(arabic)"عمودي الشاشة" else "Auto rotate"}else{if(arabic)"عرض الشاشة" else "Landscape"})}
-       TextButton(onClick={dual=!dual;if(dual)vertical=false;prefs.edit().putBoolean("spreadExplicit",dual).putBoolean("vertical",vertical).apply()}){Text(if(dual){if(arabic)"صفحتان" else "Two pages"}else{if(arabic)"صفحة واحدة" else "One page"})}
-       TextButton(onClick={vertical=!vertical;prefs.edit().putBoolean("vertical",vertical).apply()}){Text(if(vertical){if(arabic)"تقليب عمودي" else "Vertical pages"}else{if(arabic)"تقليب أفقي" else "Horizontal pages"})}
-       TextButton(onClick={effect=(effect+1)%5;prefs.edit().putInt("effect",effect).apply()}){Text((if(arabic)"تأثير: " else "Effect: ")+(if(arabic)listOf("بدون","تلاشي","تكبير","ورق 3D","طيّ الورق")else listOf("None","Fade","Scale","3D","Paper fold"))[effect])}
-       if(pdf)TextButton(onClick={invertPdf=!invertPdf;prefs.edit().putBoolean("invertPdf",invertPdf).apply()}){Text(if(arabic)"عكس الألوان" else "Invert colors")}
-       TextButton(onClick={readerSettings=true}){Text(if(arabic)"المظهر" else "Appearance")}
-       if(!comic && (!pdf || Build.VERSION.SDK_INT>=35))TextButton(onClick={searchOpen=true}){Text(if(arabic)"بحث" else "Search")}
-       if(epub)TextButton(onClick={richEpub=true}){Text(if(arabic)"EPUB الأصلي والفهرس" else "EPUB layout and contents")}
-       TextButton(onClick={annotationOpen=true}){Text(if(arabic)"علامات وملاحظات" else "Annotations")}
-       if(!pdf){TextButton(onClick={selectionMode=!selectionMode}){Text(if(selectionMode){if(arabic)"إنهاء التحديد" else "End selection"}else{if(arabic)"تحديد النص" else "Select text"})};TextButton(onClick={speaker.toggle(chunks[state.currentPage],arabic)}){Text(if(arabic)"قراءة صوتية" else "Read aloud")};TextButton(onClick={toolsOpen=true}){Text(if(arabic)"أدوات" else "Tools")};TextButton(onClick={highlightOpen=true}){Text(if(arabic)"تظليل" else "Highlight")}}
-       TextButton(onClick={noteOpen=true}){Text(if(arabic)"ملاحظة" else "Note")}
-       TextButton(onClick={markColor=(markColor+1)%4;prefs.edit().putInt("markColor",markColor).apply()}){Box(Modifier.size(22.dp).background(markColors[markColor],RoundedCornerShape(5.dp)))}
-       TextButton(onClick={markMode=true;controls=false}){Text(if(arabic)"تحديد موضع" else "Mark position")}
-       TextButton(onClick={markers=markers.filterNot{it.substringBefore(":")==state.currentPage.toString()}.toSet();prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply()}){Text(if(arabic)"مسح العلامة" else "Clear mark")}
-      }
-     }
-    }
-    if(markMode) Surface(Modifier.align(Alignment.TopCenter).padding(8.dp),shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surface){TextButton(onClick={markMode=false;controls=true}){Text(if(arabic)"المس موضع العلامة • إلغاء" else "Tap to mark • Cancel")}}
+    if(markMode) Surface(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.displayCutout).padding(8.dp),shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surface){TextButton(onClick={markMode=false;controls=true}){Text(if(arabic)"المس موضع العلامة • إلغاء" else "Tap to mark • Cancel")}}
    }
   }
  }

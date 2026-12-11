@@ -55,9 +55,8 @@ internal object EpubPackage{
  Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false)){
   Surface(Modifier.fillMaxSize()){
    Column(Modifier.fillMaxSize()){
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")};TextButton(onClick={toc=true}){Text(if(arabic)"الفهرس" else "Contents")};TextButton(onClick=onTextMode){Text(if(arabic)"نصي" else "Text")};Spacer(Modifier.weight(1f));TextButton(onClick={web?.zoomIn()}){Text("+")};TextButton(onClick={web?.zoomOut()}){Text("−")}}
     val list=chapters
-    if(list==null)CircularProgressIndicator()else if(list.isEmpty())Text(if(arabic)"تعذر فتح فهرس EPUB" else "Unable to open EPUB contents")else{
+    if(list==null)Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){CircularProgressIndicator()}else if(list.isEmpty())Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){Text(if(arabic)"تعذر فتح فهرس EPUB" else "Unable to open EPUB contents")}else{
      val index=selected.coerceIn(0,list.lastIndex)
      val url="https://aqlam.invalid/"+list[index].path.split('/').joinToString("/"){Uri.encode(it)}
      AndroidView(modifier=Modifier.weight(1f).fillMaxWidth(),factory={context->WebView(context).apply{
@@ -74,6 +73,8 @@ internal object EpubPackage{
      }
      if(toc)AlertDialog(onDismissRequest={toc=false},title={Text(if(arabic)"الفصول" else "Chapters")},text={LazyColumn(Modifier.heightIn(max=400.dp)){itemsIndexed(list){i,ch->TextButton(onClick={selected=i;prefs.edit().putInt("epubChapter:"+file,i).apply();toc=false}){Text(ch.title)}}}},confirmButton={TextButton(onClick={toc=false}){Text(if(arabic)"إغلاق" else "Close")}})
     }
+    HorizontalDivider()
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")};TextButton(onClick={toc=true}){Text(if(arabic)"الفهرس" else "Contents")};TextButton(onClick=onTextMode){Text(if(arabic)"نصي" else "Text")};Spacer(Modifier.weight(1f));TextButton(onClick={web?.zoomIn()}){Text("+")};TextButton(onClick={web?.zoomOut()}){Text("−")}}
    }
   }
  }
