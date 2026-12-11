@@ -45,7 +45,7 @@ internal object EpubPackage{
   return try{ZipFile(file).use{zip->val e=zip.getEntry(path)?:return denied();if(e.size !in 0..20_000_000)return denied();val type=when(path.substringAfterLast('.').lowercase()){"html","htm","xhtml"->"text/html";"css"->"text/css";"jpg","jpeg"->"image/jpeg";"png"->"image/png";"gif"->"image/gif";"webp"->"image/webp";"svg"->"image/svg+xml";"ttf"->"font/ttf";"otf"->"font/otf";"woff"->"font/woff";"woff2"->"font/woff2";else->return denied()};val bytes=zip.getInputStream(e).use{input->val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192);while(out.size()<=20_000_000){val n=input.read(buffer,0,minOf(buffer.size,20_000_001-out.size()));if(n<0)break;out.write(buffer,0,n);if(out.size()>=20_000_001)break};out.toByteArray()};if(bytes.size>20_000_000)return denied();WebResourceResponse(type,if(type.startsWith("text/")||type=="image/svg+xml")"UTF-8" else null,ByteArrayInputStream(bytes)).apply{responseHeaders=mapOf("Content-Security-Policy" to "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; script-src 'none'; connect-src 'none'; frame-src 'none'; form-action 'none'")}}}catch(e:Exception){denied()}
  }
 }
-@Composable internal fun EpubRichDialog(file:String,arabic:Boolean,close:()->Unit){
+@Composable internal fun EpubRichDialog(file:String,arabic:Boolean,onTextMode:()->Unit,close:()->Unit){
  val ctx=LocalContext.current;val prefs=ctx.getSharedPreferences("reading",0)
  val chapters by produceState<List<EpubPackage.Chapter>?>(null,file){value=withContext(Dispatchers.IO){EpubPackage.chapters(file)}}
  var selected by remember(file){mutableIntStateOf(prefs.getInt("epubChapter:"+file,0).coerceAtLeast(0))}
@@ -55,7 +55,7 @@ internal object EpubPackage{
  Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false)){
   Surface(Modifier.fillMaxSize()){
    Column(Modifier.fillMaxSize()){
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")};TextButton(onClick={toc=true}){Text(if(arabic)"الفهرس" else "Contents")};Spacer(Modifier.weight(1f));TextButton(onClick={web?.zoomIn()}){Text("+")};TextButton(onClick={web?.zoomOut()}){Text("−")}}
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")};TextButton(onClick={toc=true}){Text(if(arabic)"الفهرس" else "Contents")};TextButton(onClick=onTextMode){Text(if(arabic)"نصي" else "Text")};Spacer(Modifier.weight(1f));TextButton(onClick={web?.zoomIn()}){Text("+")};TextButton(onClick={web?.zoomOut()}){Text("−")}}
     val list=chapters
     if(list==null)CircularProgressIndicator()else if(list.isEmpty())Text(if(arabic)"تعذر فتح فهرس EPUB" else "Unable to open EPUB contents")else{
      val index=selected.coerceIn(0,list.lastIndex)

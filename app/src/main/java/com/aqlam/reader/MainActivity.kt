@@ -135,13 +135,15 @@ class MainActivity : ComponentActivity() {
    var sort by remember { mutableIntStateOf(prefs.getInt("sort",0).coerceIn(0,2)) }
    var descending by remember { mutableStateOf(prefs.getBoolean("descending",false)) }
    var scanJob by remember { mutableStateOf<Job?>(null) }
+   var scanGeneration by remember{mutableIntStateOf(0)}
    fun scan() {
+    val generation=++scanGeneration
     scanJob?.cancel()
     allowed = hasFileAccess()
     scanJob = scope.launch {
      busy = true
      try { books = withContext(Dispatchers.IO) { val found=scanBooks(library,allowed);try{libraryIndex.refresh(found.map{IndexedBook(it.path,it.name,it.size,it.modified)})}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){};found } }
-     finally { busy = false }
+     finally { if(generation==scanGeneration)busy = false }
     }
    }
    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { scan() }
@@ -166,11 +168,15 @@ class MainActivity : ComponentActivity() {
    fun saveShelves(value:List<Shelf>) { shelves=value; prefs.edit().putString("shelves",JSONArray().apply { value.forEach { shelf -> put(JSONObject().put("id",shelf.id).put("name",shelf.name).put("paths",JSONArray(shelf.paths))) } }.toString()).apply() }
    var selected by remember { mutableStateOf<BookEntry?>(null) }
    var reader by remember { mutableStateOf<BookEntry?>(null) }
+   var readerOrigin by remember { mutableIntStateOf(0) }
+   var returning by remember{mutableStateOf(false)}
+   fun openReader(book:BookEntry){if(returning)return;readerOrigin=pager.currentPage;reader=book}
+   fun closeReader(){if(reader==null||returning)return;val origin=readerOrigin.coerceIn(0,4);reader=null;if(pager.currentPage!=origin||pager.isScrollInProgress){returning=true;scope.launch{try{pager.scrollToPage(origin)}finally{returning=false}}}}
    var metadataBook by remember { mutableStateOf<BookEntry?>(null) }
    var readingFilter by remember{mutableIntStateOf(0)}
    var autoMode by remember{mutableIntStateOf(prefs.getInt("autoMode",0).coerceIn(0,3))}
    var pendingBook by remember{mutableStateOf(intent.getStringExtra("open_book"))}
-   LaunchedEffect(books,pendingBook){pendingBook?.let{path->books.firstOrNull{it.path==path}?.let{reader=it;pendingBook=null}}}
+   LaunchedEffect(books,pendingBook){pendingBook?.let{path->books.firstOrNull{it.path==path}?.let{openReader(it);pendingBook=null}}}
    LaunchedEffect(Unit){while(true){if(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){val completed=withContext(Dispatchers.IO){downloads.collect()};if(completed)scan()};kotlinx.coroutines.delay(3000)}}
    var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())?.toSet() ?: emptySet()) }
    var recent by remember { mutableStateOf(loadPaths(prefs.getString("recent","[]") ?: "[]")) }
@@ -279,14 +285,17 @@ class MainActivity : ComponentActivity() {
    }
    MaterialTheme(colorScheme = if(dark) darkColorScheme(primary=colors[theme]) else lightColorScheme(primary=colors[theme]),typography=appTypography(fontChoice)) {
     CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-    var previousTabs by remember { mutableStateOf(emptyList<Int>()) }
-    var lastTab by remember { mutableIntStateOf(pager.currentPage) }
-    var goingBack by remember { mutableStateOf(false) }
     var exitDialog by remember { mutableStateOf(false) }
-    LaunchedEffect(pager.settledPage) { val now=pager.settledPage;if(now!=lastTab){if(!goingBack)previousTabs=previousTabs+lastTab;lastTab=now;goingBack=false} }
-    BackHandler { if(reader!=null)reader=null else if(selection.isNotEmpty())selection=emptySet() else if(previousTabs.isNotEmpty()){val target=previousTabs.last();previousTabs=previousTabs.dropLast(1);goingBack=true;scope.launch{pager.scrollToPage(target)}} else if(pager.currentPage!=0){goingBack=true;scope.launch{pager.scrollToPage(0)}} else exitDialog=true }
-    if(exitDialog) AlertDialog(onDismissRequest={exitDialog=false},title={Text(if(arabic)"خروج من أقلام؟" else "Exit AQLAM?")},confirmButton={TextButton(onClick={finish()}){Text(if(arabic)"خروج" else "Exit")}},dismissButton={TextButton(onClick={exitDialog=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
-    if(reader!=null) { val opened=reader!!;if(formatOf(opened) in BookFormats.pending)Surface(Modifier.fillMaxSize()){Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){Text(opened.name,style=MaterialTheme.typography.titleLarge);Spacer(Modifier.height(12.dp));Text(if(arabic)"يمكن عرض هذا النوع في المكتبة والرفوف، لكن فتحه داخل القارئ لم يُدعم بعد." else "This format is indexed in the library and shelves, but built-in reading is not yet supported.");TextButton(onClick={scope.launch{val ok=withContext(Dispatchers.IO){ExternalBook.prepare(this@MainActivity,File(opened.path))};if(ok!=null){try{startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(ok,ExternalBook.mime(opened.name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))}catch(e:Exception){android.widget.Toast.makeText(this@MainActivity,if(arabic)"لا يوجد قارئ متوافق" else "No compatible reader",android.widget.Toast.LENGTH_SHORT).show()}}else android.widget.Toast.makeText(this@MainActivity,if(arabic)"تعذر تجهيز الملف" else "Unable to prepare file",android.widget.Toast.LENGTH_SHORT).show()}}){Text(if(arabic)"فتح بقارئ خارجي" else "Open with another reader")};TextButton(onClick={reader=null}){Text(if(arabic)"رجوع" else "Back")}}}else ReaderScreen(opened,arabic){reader=null} } else Scaffold { padding ->
+    BackHandler {
+     when(NavigationPolicy.back(reader!=null,pager.currentPage,returning||pager.isScrollInProgress)){
+      BackAction.CLOSE_READER->closeReader()
+      BackAction.HOME->{selection=emptySet();returning=true;scope.launch{try{pager.scrollToPage(0)}finally{returning=false}}}
+      BackAction.CONFIRM_EXIT->{selection=emptySet();exitDialog=true}
+      BackAction.IGNORE->Unit
+     }
+    }
+    if(exitDialog) AlertDialog(onDismissRequest={exitDialog=false},title={Text(if(arabic)"خروج من أقلام؟" else "Exit AQLAM?")},text={Text(if(arabic)"هل تريد إغلاق التطبيق؟ سيتم حفظ تقدم القراءة." else "Close the app? Reading progress is saved.")},confirmButton={TextButton(onClick={exitDialog=false;finish()}){Text(if(arabic)"خروج" else "Exit")}},dismissButton={TextButton(onClick={exitDialog=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
+    if(reader!=null) { val opened=reader!!;if(formatOf(opened) in BookFormats.pending)Surface(Modifier.fillMaxSize()){Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){Text(opened.name,style=MaterialTheme.typography.titleLarge);Spacer(Modifier.height(12.dp));Text(if(arabic)"يمكن عرض هذا النوع في المكتبة والرفوف، لكن فتحه داخل القارئ لم يُدعم بعد." else "This format is indexed in the library and shelves, but built-in reading is not yet supported.");TextButton(onClick={scope.launch{val ok=withContext(Dispatchers.IO){ExternalBook.prepare(this@MainActivity,File(opened.path))};if(ok!=null){try{startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(ok,ExternalBook.mime(opened.name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))}catch(e:Exception){android.widget.Toast.makeText(this@MainActivity,if(arabic)"لا يوجد قارئ متوافق" else "No compatible reader",android.widget.Toast.LENGTH_SHORT).show()}}else android.widget.Toast.makeText(this@MainActivity,if(arabic)"تعذر تجهيز الملف" else "Unable to prepare file",android.widget.Toast.LENGTH_SHORT).show()}}){Text(if(arabic)"فتح بقارئ خارجي" else "Open with another reader")};TextButton(onClick={closeReader()}){Text(if(arabic)"رجوع" else "Back")}}}else ReaderScreen(opened,arabic){closeReader()} } else Scaffold { padding ->
      BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
       val wide = maxWidth >= 840.dp
       val short = maxHeight < 480.dp
@@ -429,7 +438,7 @@ class MainActivity : ComponentActivity() {
                val from=members.indexOf(book);val current=rowState.layoutInfo.visibleItemsInfo.firstOrNull{it.key==book.path};val center=(current?.let{it.offset+it.size/2}?:0)+dx*(if(arabic)-1 else 1);val to=rowState.layoutInfo.visibleItemsInfo.minByOrNull{abs(it.offset+it.size/2-center)}?.index?:from
                if(from>=0&&to in members.indices&&from!=to){val ids=members.map{it.path}.toMutableList();ids.add(to,ids.removeAt(from));customOrder=ids+customOrder.filterNot{it in ids};prefs.edit().putString("bookOrder:"+shelf.id,JSONArray(customOrder).toString()).apply()};dx=0f
               }){change,amount->change.consume();dx+=amount.x}}.padding(8.dp))
-              BookTile(book,true,opacity,Modifier.fillMaxWidth(),onLong={selected=book}){reader=book}
+              BookTile(book,true,opacity,Modifier.fillMaxWidth(),onLong={selected=book}){openReader(book)}
              }
             } }
             HorizontalDivider(Modifier.padding(top=12.dp))
@@ -482,10 +491,10 @@ class MainActivity : ComponentActivity() {
           homeOrder.filterNot{it in hiddenHome}.forEach{section->key(section){
            when(section){
             "stats"->ReadingStats(arabic,bg,opacity)
-            "current"->{Text(if(arabic)"متابعة القراءة" else "Continue reading",style=MaterialTheme.typography.titleLarge);if(current!=null){BookTile(current,false,opacity,Modifier.fillMaxWidth(),onLong={selected=current}){reader=current};Text((if(arabic)"آخر صفحة: " else "Last page: ")+(getSharedPreferences("reading",MODE_PRIVATE).getInt(current.path,0)+1))}else Text(if(arabic)"افتح كتاباً للبدء" else "Open a book to begin")}
-            "recent"->HomeRow(if(arabic)"آخر الكتب المقروءة" else "Recently read",recent.mapNotNull{byPath[it]},opacity,arabic,{reader=it},{selected=it})
-            "favorites"->HomeRow(if(arabic)"المفضلات" else "Favorites",visibleBooks.filter{it.path in favorites},opacity,arabic,{reader=it},{selected=it})
-            "shelf"->HomeRow((if(arabic)"الرف المفضل" else "Favorite shelf")+(pinned?.let{" • "+it.name}?:""),pinned?.paths?.mapNotNull{byPath[it]}?:emptyList(),opacity,arabic,{reader=it},{selected=it})
+            "current"->{Text(if(arabic)"متابعة القراءة" else "Continue reading",style=MaterialTheme.typography.titleLarge);if(current!=null){BookTile(current,false,opacity,Modifier.fillMaxWidth(),onLong={selected=current}){openReader(current)};Text((if(arabic)"آخر صفحة: " else "Last page: ")+(getSharedPreferences("reading",MODE_PRIVATE).getInt(current.path,0)+1))}else Text(if(arabic)"افتح كتاباً للبدء" else "Open a book to begin")}
+            "recent"->HomeRow(if(arabic)"آخر الكتب المقروءة" else "Recently read",recent.mapNotNull{byPath[it]},opacity,arabic,{openReader(it)},{selected=it})
+            "favorites"->HomeRow(if(arabic)"المفضلات" else "Favorites",visibleBooks.filter{it.path in favorites},opacity,arabic,{openReader(it)},{selected=it})
+            "shelf"->HomeRow((if(arabic)"الرف المفضل" else "Favorite shelf")+(pinned?.let{" • "+it.name}?:""),pinned?.paths?.mapNotNull{byPath[it]}?:emptyList(),opacity,arabic,{openReader(it)},{selected=it})
            };HorizontalDivider()
           }}
          } else {
@@ -504,10 +513,10 @@ class MainActivity : ComponentActivity() {
           }
           if(grid) LazyVerticalGrid(columns=GridCells.Adaptive(coverSize.dp),modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
            item(span={GridItemSpan(maxLineSpan)}) { header() }
-           items(sorted,key={it.path}) { book -> Box { BookTile(book,true,opacity,Modifier.fillMaxWidth(),onLong={if(selection.isEmpty())selected=book else selection=selection+book.path}){if(selection.isEmpty())reader=book else selection=if(book.path in selection)selection-book.path else selection+book.path};if(selection.isNotEmpty()) Checkbox(checked=book.path in selection,onCheckedChange={selection=if(it)selection+book.path else selection-book.path},modifier=Modifier.align(Alignment.TopEnd)) } }
+           items(sorted,key={it.path}) { book -> Box { BookTile(book,true,opacity,Modifier.fillMaxWidth(),onLong={if(selection.isEmpty())selected=book else selection=selection+book.path}){if(selection.isEmpty())openReader(book) else selection=if(book.path in selection)selection-book.path else selection+book.path};if(selection.isNotEmpty()) Checkbox(checked=book.path in selection,onCheckedChange={selection=if(it)selection+book.path else selection-book.path},modifier=Modifier.align(Alignment.TopEnd)) } }
           } else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
            item { header() }
-           items(sorted,key={it.path}) { book -> Box { BookTile(book,false,opacity,Modifier.fillMaxWidth(),onLong={if(selection.isEmpty())selected=book else selection=selection+book.path}){if(selection.isEmpty())reader=book else selection=if(book.path in selection)selection-book.path else selection+book.path};if(selection.isNotEmpty()) Checkbox(checked=book.path in selection,onCheckedChange={selection=if(it)selection+book.path else selection-book.path},modifier=Modifier.align(Alignment.TopEnd)) } }
+           items(sorted,key={it.path}) { book -> Box { BookTile(book,false,opacity,Modifier.fillMaxWidth(),onLong={if(selection.isEmpty())selected=book else selection=selection+book.path}){if(selection.isEmpty())openReader(book) else selection=if(book.path in selection)selection-book.path else selection+book.path};if(selection.isNotEmpty()) Checkbox(checked=book.path in selection,onCheckedChange={selection=if(it)selection+book.path else selection-book.path},modifier=Modifier.align(Alignment.TopEnd)) } }
           }
          }
         }
@@ -521,7 +530,7 @@ class MainActivity : ComponentActivity() {
     metadataBook?.let{book->BookMetadataDialog(book,arabic){metadataBook=null}}
     selected?.let { book -> AlertDialog(onDismissRequest={selected=null},title={Text(book.name)},text={Column {
      TextButton(onClick={selected=null;selection=setOf(book.path);scope.launch{pager.animateScrollToPage(1)}}){Text(if(arabic)"تحديد" else "Select")}
-     TextButton(onClick={selected=null;reader=book}) { Text(if(arabic) "فتح الكتاب" else "Open book") }
+     TextButton(onClick={selected=null;openReader(book)}) { Text(if(arabic) "فتح الكتاب" else "Open book") }
      TextButton(onClick={favorites=if(book.path in favorites) favorites-book.path else favorites+book.path;prefs.edit().putStringSet("favorites",favorites).apply();selected=null}) { Text(if(book.path in favorites) { if(arabic) "إزالة من المفضلة" else "Remove favorite" } else { if(arabic) "إضافة للمفضلة" else "Add favorite" }) }
      TextButton(onClick={selected=null;addToShelf=book}) { Text(if(arabic) "إضافة أو إزالة من رف" else "Manage shelves") }
      TextButton(onClick={selected=null;metadataBook=book}){Text(if(arabic)"تعديل العنوان والمؤلف والغلاف" else "Edit title, author and cover")}
@@ -671,7 +680,7 @@ class MainActivity : ComponentActivity() {
  }
  private fun pdfPage(path:String,index:Int,width:Int):Pair<Bitmap?,Int> = try {
   ParcelFileDescriptor.open(File(path),ParcelFileDescriptor.MODE_READ_ONLY).use { fd -> PdfRenderer(fd).use { pdf ->
-   if(pdf.pageCount==0) null to 0 else pdf.openPage(index.coerceIn(0,pdf.pageCount-1)).use { page ->
+   if(pdf.pageCount==0) null to 0 else if(width<=32) null to pdf.pageCount else pdf.openPage(index.coerceIn(0,pdf.pageCount-1)).use { page ->
     val ratio=page.height.toDouble()/page.width.coerceAtLeast(1);val w=minOf(width,(3600/ratio).toInt().coerceAtLeast(1));val h=(w*ratio).toInt().coerceIn(1,3600)
     val bmp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);bmp.eraseColor(android.graphics.Color.WHITE);page.render(bmp,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);bmp to pdf.pageCount
    }
@@ -712,7 +721,7 @@ class MainActivity : ComponentActivity() {
   var selectionMode by remember{mutableStateOf(false)}
   var richEpub by remember{mutableStateOf(false)}
   val epub=book.name.endsWith(".epub",true)
-  if(richEpub)EpubRichDialog(book.path,arabic){richEpub=false}
+  if(richEpub)EpubRichDialog(book.path,arabic,onTextMode={richEpub=false},close=close)
   val speaker=remember{ReaderSpeaker(this@MainActivity)}
   DisposableEffect(speaker){onDispose{speaker.close()}}
   DisposableEffect(Unit){val old=window.attributes.screenBrightness;onDispose{window.attributes=window.attributes.apply{screenBrightness=old}}}
@@ -725,7 +734,7 @@ class MainActivity : ComponentActivity() {
    onDispose{requestedOrientation=prior;controller.show(WindowInsetsCompat.Type.systemBars())}
   }
   LaunchedEffect(landscape){requestedOrientation=if(landscape)android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED}
-  BackHandler(enabled=controls||selectionMode){if(selectionMode){selectionMode=false;controls=true}else controls=false}
+  BackHandler { close() }
   var dual by remember{mutableStateOf(prefs.getBoolean("spreadExplicit",false))}
   var readerFamily by remember{mutableIntStateOf(prefs.getInt("readerFamily",4).coerceIn(0,5))}
   val paperColor=when(paper){1->Color(0xFFF5E8CD);2->Color(0xFF16191D);3->Color(0xFFDFE9D9);else->MaterialTheme.colorScheme.surface}
@@ -767,7 +776,8 @@ class MainActivity : ComponentActivity() {
     val continuousList=rememberLazyListState(initialFirstVisibleItemIndex=page.coerceIn(0,total-1))
     val useContinuous=pdf&&continuous
     LaunchedEffect(useContinuous,total){if(useContinuous){continuousList.scrollToItem(state.currentPage.coerceIn(0,total-1));snapshotFlow{continuousList.firstVisibleItemIndex}.distinctUntilChanged().collect{index->if(state.currentPage!=index)state.scrollToPage(index.coerceIn(0,total-1))}}}
-    LaunchedEffect(state.currentPage){page=state.currentPage;prefs.edit().putInt(book.path,page).putInt("total:"+book.path,total).apply()}
+    LaunchedEffect(state.settledPage,total){page=state.settledPage;prefs.edit().putInt(book.path,page).putInt("total:"+book.path,total).apply()}
+    DisposableEffect(state,total,book.path){onDispose{prefs.edit().putInt(book.path,state.settledPage.coerceIn(0,total-1)).putInt("total:"+book.path,total).apply()}}
     suspend fun jump(index:Int){val target=index.coerceIn(0,total-1);if(useContinuous)continuousList.scrollToItem(target);state.scrollToPage(target)}
     var zoom by remember(state.currentPage){mutableFloatStateOf(1f)}
     var invertPdf by remember{mutableStateOf(prefs.getBoolean("invertPdf",false))}
