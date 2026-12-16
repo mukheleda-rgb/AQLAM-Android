@@ -9,6 +9,7 @@ pkg=com.aqlam.reader
 source=/storage/emulated/0/Download/AqlamPerformanceMigration.txt
 target=/storage/emulated/0/Download/AqlamPerformanceMoved.txt
 offset="$(python3 - "$source" <<'PY'
+import json
 import subprocess
 import sys
 import time
@@ -23,14 +24,16 @@ def data(name):
 old = sys.argv[1]
 for _ in range(18):
     try:
-        identities = data("book_identity_v1")
-        if old.encode() in identities and b"sha256-v1:" in identities:
+        prefs = ET.fromstring(data("book_identity_v1"))
+        entries = next((row.text for row in prefs if row.get("name") == "entries"), "[]")
+        identities = json.loads(entries or "[]")
+        if any(row.get("path") == old and row.get("contentId", "").startswith("sha256-v1:") for row in identities):
             reading = ET.fromstring(data("reading"))
             item = next((row for row in reading if row.get("name") == "textOffset:" + old), None)
             if item is not None:
                 print(item.get("value"))
                 break
-    except (subprocess.SubprocessError, ET.ParseError):
+    except (subprocess.SubprocessError, ET.ParseError, json.JSONDecodeError):
         pass
     time.sleep(1)
 else:
@@ -41,6 +44,7 @@ adb shell am force-stop "$pkg"
 adb shell mv "$source" "$target"
 adb shell am start -W -n "$pkg/.MainActivity" --es open_book "$target"
 python3 - "$source" "$target" "$offset" <<'PY'
+import json
 import subprocess
 import sys
 import time
@@ -58,7 +62,7 @@ def shared(name):
 for _ in range(30):
     try:
         reading = shared("reading")
-        recent = shared("mira").get("recent", "")
+        recent = json.loads(shared("mira").get("recent", "[]") or "[]")
         positions = (
             reading.get("textOffset:" + new) == expected
             and reading.get("textNote:" + new + ":1600") == "QA_LEGACY_NOTE"
@@ -69,7 +73,7 @@ for _ in range(30):
         if positions:
             print("Moved TXT kept progress, old note, mark colour and recent-book entry on Android.")
             break
-    except (subprocess.SubprocessError, ET.ParseError):
+    except (subprocess.SubprocessError, ET.ParseError, json.JSONDecodeError):
         pass
     time.sleep(1)
 else:
