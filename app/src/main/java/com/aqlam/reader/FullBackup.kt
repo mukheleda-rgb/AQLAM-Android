@@ -31,13 +31,13 @@ internal object FullBackup {
     internal fun allowed(name: String): Boolean =
         bg.matches(name) || name == "custom-font.otf" || font.matches(name) || cover.matches(name)
 
-    private fun prefs(context: Context, group: String) = context.getSharedPreferences(group, Context.MODE_PRIVATE)
-
     @Synchronized
     fun write(context: Context, output: OutputStream) {
         try {
-            val encoded = BackupRestore.archiveMetadata(prefs(context, "reading"), prefs(context, "reading_stats"),
-                prefs(context, "mira"), prefs(context, BackupRestore.IDENTITY_PREFS)).toString()
+            val repos = AqlamRepositories(context)
+            val encoded = BackupRestore.archiveMetadata(
+                repos.reading, repos.statistics, repos.settings, repos.backupGroup(BackupRestore.IDENTITY_PREFS),
+            ).toString()
             val metadata = encoded.toByteArray(Charsets.UTF_8)
             require(metadata.size <= MAX_FILE)
             // Never create a backup that our restore path would reject on metadata validation.
@@ -74,10 +74,10 @@ internal object FullBackup {
     @Synchronized
     fun restore(context: Context, input: InputStream) {
         val home = context.filesDir.canonicalFile
+        val repos = AqlamRepositories(context)
         val changes: (BackupRestore.Payload) -> List<BackupRestore.Change> = { payload ->
             BackupRestore.prepare(
-                payload, prefs(context, "reading"), prefs(context, "reading_stats"), prefs(context, "mira"),
-                prefs(context, BackupRestore.IDENTITY_PREFS),
+                payload, repos.reading, repos.statistics, repos.settings, repos.backupGroup(BackupRestore.IDENTITY_PREFS),
             )
         }
         try {

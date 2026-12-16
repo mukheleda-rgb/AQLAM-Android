@@ -77,7 +77,7 @@ jobs:
           PY
             bytes=$(stat -c %s "$apk")
             test "$bytes" -lt "$dbg_bytes"
-            cp "$apk" "apk-output/AQLAM-1.0.0-rc12-$abi-$kind.apk"
+            cp "$apk" "apk-output/AQLAM-1.0.0-rc13-$abi-$kind.apk"
             printf '%s %s: %s bytes\n' "$abi" "$kind" "$bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           done
       - name: Remove temporary private key file
