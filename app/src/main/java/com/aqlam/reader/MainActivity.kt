@@ -568,7 +568,9 @@ class MainActivity : ComponentActivity() {
      }
     } else Scaffold { padding ->
      BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-      val wide = maxWidth >= 840.dp
+      val screenWidth = maxWidth
+       val screenHeight = maxHeight
+       val wide = maxWidth >= 840.dp
       val short = maxHeight < 480.dp
       Row(Modifier.fillMaxSize()) {
        if(wide) { NavigationRail { tabs.forEachIndexed { i, title -> NavigationRailItem(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title)}) } } }
@@ -585,8 +587,8 @@ class MainActivity : ComponentActivity() {
        tabs.forEachIndexed { i, title -> Tab(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title,Modifier.graphicsLayer { if(titleMotion && pager.currentPage==i) { scaleX=1f+.06f*phase.value;scaleY=scaleX } })}) }
       }
       val density = LocalDensity.current
-      val viewportWidth = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
-      val viewportHeight = with(density) { maxHeight.roundToPx() }.coerceAtLeast(1)
+      val viewportWidth = with(density) { screenWidth.roundToPx() }.coerceAtLeast(1)
+      val viewportHeight = with(density) { screenHeight.roundToPx() }.coerceAtLeast(1)
       val sharedFile = when {
        panoramic -> File(filesDir, "bg6")
        unified -> File(filesDir, "bg7")
