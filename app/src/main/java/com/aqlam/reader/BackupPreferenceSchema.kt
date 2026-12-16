@@ -18,7 +18,7 @@ internal object BackupPreferenceSchema {
     )
     private val settingsFlags = setOf(
         "arabic", "dark", "grid", "effects", "panoramic", "unified", "descending",
-        "autoShelves", "bookFormatDefaults31"
+        "autoShelves", "bookFormatDefaults31", "reduceMotion"
     )
     private val settingsInts = setOf("sort", "autoMode", "theme", "tabEffect", "titleStyle", "fontChoice")
     private val settingsFloats = setOf(

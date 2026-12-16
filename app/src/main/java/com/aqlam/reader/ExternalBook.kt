@@ -40,7 +40,13 @@ internal object ExternalBook {
         var target: File? = null
         var prepared = false
         try {
-            require(file.isFile && file.length() in 1..MAX_BYTES)
+            val source = file.canonicalFile
+            require(source.isFile && source.length() > 0)
+            val ownLibrary = File(context.filesDir, "books").canonicalFile
+            if (source.path.startsWith(ownLibrary.path + File.separator)) {
+                return FileProvider.getUriForFile(context, context.packageName + ".books", source)
+            }
+            require(source.length() <= MAX_BYTES)
             val dir = File(context.cacheDir, "external_books")
             require(dir.isDirectory || dir.mkdirs())
             val cutoff = System.currentTimeMillis() - CACHE_MAX_AGE
@@ -48,7 +54,7 @@ internal object ExternalBook {
             val safe = file.name.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").takeLast(140)
             val cached = File(dir, "${java.util.UUID.randomUUID()}-$safe")
             target = cached
-            copyBounded(file, cached)
+            copyBounded(source, cached)
             val uri = FileProvider.getUriForFile(context, context.packageName + ".books", cached)
             prepared = true
             return uri
