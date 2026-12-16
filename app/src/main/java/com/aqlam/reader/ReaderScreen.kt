@@ -231,7 +231,7 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
  LaunchedEffect(landscape){requestedOrientation=if(landscape)android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED}
  BackHandler { close() }
  var dual by remember{mutableStateOf(prefs.getBoolean("spreadExplicit",false))}
- var readerFamily by remember{mutableIntStateOf(prefs.getInt("readerFamily",4).coerceIn(0,5))}
+ var readerFamily by remember{mutableIntStateOf(aqlamFontChoice(prefs.all["readerFamily"] as? Int))}
  val paperColor=when(paper){1->Color(0xFFF5E8CD);2->Color(0xFF16191D);3->Color(0xFFDFE9D9);else->MaterialTheme.colorScheme.surface}
  val preferredInk = when (paper) {
   1, 3 -> Color(0xFF302C24)
@@ -256,7 +256,7 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
       continuous = prefs.getBoolean("continuous", false)
       dual = prefs.getBoolean("spreadExplicit", false)
       vertical = prefs.getBoolean("vertical", false)
-      readerFamily = prefs.getInt("readerFamily", 4).coerceIn(0, 5)
+      readerFamily = aqlamFontChoice(prefs.all["readerFamily"] as? Int)
       paper = prefs.getInt("readerPaper", 0).coerceIn(0, 3)
      }
     }
@@ -930,7 +930,7 @@ internal fun MainActivity.ReaderPreferencesPanel(
   val title = labels.getString(id)
   Row(verticalAlignment = Alignment.CenterVertically) {
    RadioButton(
-    selected = ((values["readerFamily"] as? Int) ?: 4) == index,
+    selected = aqlamFontChoice(values["readerFamily"] as? Int) == index,
     onClick = { write { putInt("readerFamily", index) } },
     modifier = Modifier.semantics { contentDescription = title },
    )

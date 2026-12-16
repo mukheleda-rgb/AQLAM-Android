@@ -7,9 +7,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -19,7 +17,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
-import androidx.compose.animation.core.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.pager.VerticalPager
@@ -95,6 +92,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -257,6 +255,7 @@ internal fun MainActivity.AqlamApp(
    }
    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { scan() }
    val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { scan() }
+   var confirmDeviceScan by remember { mutableStateOf(false) }
    fun requestAccess() {
     if (!legacyStorage) return
     if (Build.VERSION.SDK_INT >= 30) {
@@ -267,6 +266,15 @@ internal fun MainActivity.AqlamApp(
       settings.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
      }
     } else permission.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+   }
+   fun scanWholeDevice() {
+    if (!legacyStorage) {
+     confirmDeviceScan = true
+    } else if (!hasFileAccess()) {
+     requestAccess()
+    } else {
+     scan(force = true)
+    }
    }
    suspend fun refreshLinkedFolders() {
     safFolders = withContext(Dispatchers.IO) { safLibrary.folders() }
@@ -676,8 +684,7 @@ internal fun MainActivity.AqlamApp(
    var homeOrder by remember{mutableStateOf(loadPaths(prefs.getString("homeOrder","[]")?:"[]").let{it+listOf("stats","current","recent","favorites","shelf").filterNot{n->n in it}})}
    var hiddenHome by remember{mutableStateOf(prefs.getStringSet("hiddenHome",emptySet())?.toSet()?:emptySet())}
    var homeSettings by remember{mutableStateOf(false)}
-   var titleStyle by remember{mutableIntStateOf(prefs.getInt("titleStyle",0).coerceIn(0,6))}
-   var fontChoice by remember{mutableIntStateOf(prefs.getInt("fontChoice",4).coerceIn(0,5))}
+   var fontChoice by remember{mutableIntStateOf(aqlamFontChoice(prefs.all["fontChoice"] as? Int))}
    var fontImportStatus by remember{mutableStateOf("")}
    var activeFontLabel by remember{mutableStateOf(prefs.getString("activeFontLabel","")?:"")}
    var activeFontFile by remember{mutableStateOf(prefs.getString("activeFontFile","")?:"")}
@@ -693,7 +700,6 @@ internal fun MainActivity.AqlamApp(
    var tabEffect by remember{mutableIntStateOf(prefs.getInt("tabEffect",0).coerceIn(0,3))}
    var cropY by remember{mutableFloatStateOf(prefs.getFloat("cropY",.5f))}
    var cropHeight by remember{mutableFloatStateOf(prefs.getFloat("cropHeight",1f))}
-   var effects by remember { mutableStateOf(prefs.getBoolean("effects",true)) }
    var unified by remember { mutableStateOf(prefs.getBoolean("unified",false)) }
    var coverSize by remember { mutableFloatStateOf(prefs.getFloat("coverSize",120f)) }
    var panoramic by remember { mutableStateOf(prefs.getBoolean("panoramic",false)) }
@@ -722,13 +728,6 @@ internal fun MainActivity.AqlamApp(
     paused = !foreground,
     reduceMotion = reduceMotion
    )
-   val titleMotion = effects && motionAllowed
-   val phase = if (titleMotion) {
-    val pulse = rememberInfiniteTransition(label = "title")
-    pulse.animateFloat(
-     0f, 1f, infiniteRepeatable(tween(2200), RepeatMode.Reverse), label = "phase"
-    )
-   } else remember { mutableFloatStateOf(0.5f) }
    var formats by remember {
     mutableStateOf(BookFormats.selection(prefs.getStringSet("formats", null)))
    }
@@ -847,45 +846,71 @@ internal fun MainActivity.AqlamApp(
       }
      }
     } else Scaffold { padding ->
-     BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+     BoxWithConstraints(Modifier.fillMaxSize()) {
+      val backgroundMode = aqlamBackgroundMode(panoramic, unified)
+      val density = LocalDensity.current
+      val fixedWidth = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
+      val fixedHeight = with(density) { maxHeight.roundToPx() }.coerceAtLeast(1)
+      val fixedFile = if (backgroundMode == AqlamBackgroundMode.UNIFIED) File(filesDir, "bg7") else null
+      val fixedBackground by rememberSampledAqlamBackground(fixedFile, fixedWidth, fixedHeight, bgRevision)
+      fixedBackground?.let { bitmap ->
+       Image(
+        bitmap.asImageBitmap(), null,
+        Modifier.matchParentSize().then(if (blur > 0f) Modifier.blur(blur.dp) else Modifier),
+        contentScale = ContentScale.Crop,
+       )
+       Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = dim)))
+      }
+      BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
       val screenWidth = maxWidth
       val screenHeight = maxHeight
       val wide = maxWidth >= 840.dp
       val short = maxHeight < 480.dp
       Row(Modifier.fillMaxSize()) {
-       if(wide) { NavigationRail { tabs.forEachIndexed { i, title -> NavigationRailItem(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title)}) } } }
+       if(wide) { NavigationRail(
+        containerColor = if (fixedBackground != null) Color.Transparent else NavigationRailDefaults.ContainerColor,
+        contentColor = MaterialTheme.colorScheme.onSurface
+       ) { tabs.forEachIndexed { i, title -> NavigationRailItem(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title)}) } } }
      Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment=Alignment.CenterHorizontally) {
-      Box(contentAlignment=Alignment.Center) {
-       val ink=MaterialTheme.colorScheme.primary
-       Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,color=ink.copy(alpha=.2f),modifier=Modifier.graphicsLayer{translationY=if(titleMotion) 3f+phase.value*3f else 0f})
-       Text("AQLAM",fontSize=if(short) 28.sp else if(wide) 56.sp else 42.sp,fontWeight=FontWeight.Bold,color=ink,modifier=Modifier.graphicsLayer{if(titleMotion){when(titleStyle){1->alpha=.55f+.45f*phase.value;2->{scaleX=1f+.08f*phase.value;scaleY=scaleX};3->translationY=4f*kotlin.math.sin(phase.value*6.28f);4->rotationZ=(phase.value-.5f)*5f;6->alpha=.75f+.25f*phase.value}}})
-       if(effects && (titleStyle==5||titleStyle==6))Canvas(Modifier.width(180.dp).height(48.dp)){if(titleStyle==5){for(i in 0..17){val x=size.width*(i+.5f)/18;val y=size.height*(.18f+.64f*((i*7%17)/17f));val a=(.15f+.5f*(1f-abs((i%6)/6f-phase.value))).coerceIn(.1f,.7f);drawCircle(ink.copy(alpha=a),1.5f+phase.value*1.5f,Offset(x,y))}}else{drawOval(Brush.radialGradient(listOf(ink.copy(alpha=.2f*phase.value),Color.Transparent),center=Offset(size.width/2,size.height/2),radius=size.width/2))}}
-       if(effects && titleStyle==0) Canvas(Modifier.width(180.dp).height(48.dp)){val y=size.height*.92f;drawLine(ink.copy(alpha=.8f),Offset(size.width*(.5f-.45f*phase.value),y),Offset(size.width*(.5f+.45f*phase.value),y),2f)}
+      Box(
+       Modifier.widthIn(min = if (short) 152.dp else 180.dp).heightIn(min = 48.dp),
+       contentAlignment = Alignment.Center,
+      ) {
+       val colors = MaterialTheme.colorScheme
+       AqlamTitleBackdrop(colors.primary, colors.secondary, motionAllowed, Modifier.matchParentSize())
+       Text(
+        "AQLAM",
+        fontSize = if (short) 28.sp else if (wide) 56.sp else 42.sp,
+        fontWeight = FontWeight.Bold,
+        color = colors.primary,
+       )
       }
       Text("by MOKHALAD", fontSize=12.sp)
-      if(!wide) TabRow(selectedTabIndex=pager.currentPage) {
-       tabs.forEachIndexed { i, title -> Tab(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title,Modifier.graphicsLayer { if(titleMotion && pager.currentPage==i) { scaleX=1f+.06f*phase.value;scaleY=scaleX } })}) }
+      if(!wide) TabRow(
+       selectedTabIndex = pager.currentPage,
+       containerColor = if (fixedBackground != null) Color.Transparent else TabRowDefaults.primaryContainerColor,
+       contentColor = TabRowDefaults.primaryContentColor,
+      ) {
+       tabs.forEachIndexed { i, title -> Tab(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title)}) }
       }
-      val density = LocalDensity.current
       val viewportWidth = with(density) { screenWidth.roundToPx() }.coerceAtLeast(1)
       val viewportHeight = with(density) { screenHeight.roundToPx() }.coerceAtLeast(1)
-      val sharedFile = when {
-       panoramic -> File(filesDir, "bg6")
-       unified -> File(filesDir, "bg7")
-       else -> null
-      }
-      val sharedBackground by rememberSampledAqlamBackground(
-       sharedFile, if (panoramic) viewportWidth * tabs.size else viewportWidth, viewportHeight, bgRevision
+      val panoramaFile = if (backgroundMode == AqlamBackgroundMode.PANORAMA) File(filesDir, "bg6") else null
+      val panoramaBackground by rememberSampledAqlamBackground(
+       panoramaFile, viewportWidth * tabs.size, viewportHeight, bgRevision
       )
       HorizontalPager(state=pager,modifier=Modifier.weight(1f)) { page ->
        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
-       val perTabFile = if (sharedFile == null) File(filesDir, "bg" + backgroundSlot(page)) else null
+       val perTabFile = if (backgroundMode == AqlamBackgroundMode.PER_TAB) {
+        File(filesDir, "bg" + backgroundSlot(page))
+       } else null
        val tabBitmap by rememberSampledAqlamBackground(
         perTabFile, viewportWidth, viewportHeight, bgRevision
        )
-       val bg = if (sharedFile == null) tabBitmap else sharedBackground
-       bg?.let{bitmap->
-        if(panoramic){
+       val pageBackground = if (backgroundMode == AqlamBackgroundMode.PANORAMA) panoramaBackground else tabBitmap
+       val bg = fixedBackground ?: pageBackground
+       pageBackground?.let{bitmap->
+        if(backgroundMode == AqlamBackgroundMode.PANORAMA){
          val aspect=(maxWidth.value/maxHeight.value.coerceAtLeast(1f))*tabs.size
          val slice=remember(bitmap,page,arabic,cropY,cropHeight,aspect){
           val h0=(bitmap.height*cropHeight).toInt().coerceIn(1,bitmap.height)
@@ -986,11 +1011,8 @@ internal fun MainActivity.AqlamApp(
           SettingsSection(labels.getString(R.string.settings_home_motion)){
           OutlinedButton(onClick={homeSettings=true}){Text(labels.getString(R.string.local_ui_arrange_home_sections))}
          if(homeSettings)HomeOrderDialog(arabic,homeOrder,hiddenHome,{order,hidden->homeOrder=order;hiddenHome=hidden;prefs.edit().putString("homeOrder",JSONArray(order).toString()).putStringSet("hiddenHome",hidden).apply()},{homeSettings=false})
-          Row(verticalAlignment=Alignment.CenterVertically) { Text(labels.getString(R.string.local_ui_title_and_tab_effects),Modifier.weight(1f));Switch(effects,{effects=it;prefs.edit().putBoolean("effects",it).apply()}) }
           Text(labels.getString(R.string.local_ui_tab_transition))
          Row(Modifier.horizontalScroll(rememberScrollState())){(if(arabic)listOf("عادي","تلاشي","تكبير","انزلاق")else listOf("Normal","Fade","Scale","Slide")).forEachIndexed{i,n->FilterChip(tabEffect==i,{tabEffect=i;prefs.edit().putInt("tabEffect",i).apply()},{Text(n)})}}
-         Text(labels.getString(R.string.local_ui_title_effect))
-         (if(arabic)listOf("خط متحرك","تلاشي","نبض","موجة","ميلان","نقاط مضيئة","وهج")else listOf("Underline","Fade","Pulse","Wave","Tilt","Glowing dots","Glow")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(titleStyle==i,{titleStyle=i;prefs.edit().putInt("titleStyle",i).apply()});Text(n)}}
          }
          if (SettingsSectionKey.READER in visibleSettings) {
           SettingsSection(labels.getString(R.string.settings_reader_preferences)) {
@@ -1098,12 +1120,19 @@ internal fun MainActivity.AqlamApp(
           }}){Text(if(checkingDuplicates) (labels.getString(R.string.local_ui_checking)) else (labels.getString(R.string.local_ui_find_duplicates)))}
           if(duplicatesOnly){Text("${duplicatePaths.size}");TextButton(onClick={duplicatesOnly=false}){Text(labels.getString(R.string.local_ui_show_all))}}
          }
-         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(onClick = { chooseBookFolder.launch(null) }, modifier = Modifier.weight(1f)) {
-           Text(labels.getString(R.string.local_ui_choose_folder))
+         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          val compactPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+          OutlinedButton(onClick = { chooseBookFolder.launch(null) }, modifier = Modifier.weight(1f),
+           contentPadding = compactPadding) {
+           Text(labels.getString(R.string.local_ui_choose_folder), textAlign = TextAlign.Center)
           }
-          OutlinedButton(enabled = !busy, onClick = { scan(force = true) }, modifier = Modifier.weight(1f)) {
-           Text(labels.getString(R.string.local_ui_rescan))
+          OutlinedButton(enabled = !busy, onClick = { scan(force = true) }, modifier = Modifier.weight(1f),
+           contentPadding = compactPadding) {
+           Text(labels.getString(R.string.local_ui_rescan), textAlign = TextAlign.Center)
+          }
+          OutlinedButton(enabled = !busy, onClick = ::scanWholeDevice, modifier = Modifier.weight(1f),
+           contentPadding = compactPadding) {
+           Text(labels.getString(R.string.library_scan_device), textAlign = TextAlign.Center)
           }
          }
          safResult?.let { result ->
@@ -1235,6 +1264,25 @@ internal fun MainActivity.AqlamApp(
       }
      }
     }
+     }
+    if (confirmDeviceScan) AlertDialog(
+     onDismissRequest = { confirmDeviceScan = false },
+     title = { Text(labels.getString(R.string.library_scan_device)) },
+     text = { Text(labels.getString(R.string.library_scan_device_explanation)) },
+     confirmButton = {
+      TextButton(onClick = {
+       confirmDeviceScan = false
+       legacyStorage = true
+       prefs.edit().putBoolean("legacyStorageEnabled", true).apply()
+       if (hasFileAccess()) scan(force = true) else requestAccess()
+      }) { Text(labels.getString(R.string.library_scan_device_enable)) }
+     },
+     dismissButton = {
+      TextButton(onClick = { confirmDeviceScan = false }) {
+       Text(labels.getString(R.string.local_ui_cancel))
+      }
+     }
+    )
     metadataBook?.let{book->BookMetadataDialog(book,arabic){metadataBook=null}}
     selected?.let { book -> AlertDialog(
      onDismissRequest = { selected = null },

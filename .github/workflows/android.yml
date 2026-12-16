@@ -106,7 +106,7 @@ jobs:
           PY
             bytes=$(stat -c %s "$apk")
             test "$bytes" -lt "$dbg_bytes"
-            cp "$apk" "apk-output/AQLAM-1.0.0-rc14-$abi-$variant.apk"
+            cp "$apk" "apk-output/AQLAM-1.0.0-rc15-$abi-$variant.apk"
             printf '%s %s: %s bytes, signer SHA-256 %s\n' "$abi" "$variant" "$bytes" "$digest" \
               | tee -a "$GITHUB_STEP_SUMMARY"
           done
@@ -203,6 +203,12 @@ jobs:
                       echo 'Reader intent allowlist and uiMode state preservation verified.' >> "$GITHUB_STEP_SUMMARY"
                       if bash qa/interface-design/smoke.sh; then
                         echo 'Bilingual settings search and section filtering verified.' >> "$GITHUB_STEP_SUMMARY"
+                        if python3 qa/viewport/smoke.py; then
+                          echo 'Unified viewport and library action row verified.' >> "$GITHUB_STEP_SUMMARY"
+                        else
+                          adb logcat -d -t 350 > "$RUNNER_TEMP/viewport-logcat.txt"
+                          exit 1
+                        fi
                       else
                         adb logcat -d -t 350 > "$RUNNER_TEMP/interface-design-logcat.txt"
                         exit 1

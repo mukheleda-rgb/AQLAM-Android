@@ -85,9 +85,8 @@ internal object SettingsSearch {
                 "البطاقات المكتبة استدارة زوايا حجم غلاف أغلفة الأغلفة شفافية عرض شبكة بطاقات الكتب"
             ),
         SettingsSectionKey.HOME to (
-            "home motion arrange order sections title tabs transition animation effect underline fade scale " +
-                "slide pulse wave tilt glow dots • الرئيسية حركة تأثيرات ترتيب أقسام عنوان تبويبات انتقال خط " +
-                "متحرك تلاشي تكبير انزلاق نبض موجة ميلان نقاط مضيئة وهج"
+            "home motion arrange order sections tabs transition animation effect fade scale slide " +
+                "• الرئيسية حركة تأثيرات ترتيب أقسام تبويبات انتقال تلاشي تكبير انزلاق"
             ),
         SettingsSectionKey.READER to (
             "reader reading preferences fonts text size margins spacing paper fullscreen bottom toolbar controls " +

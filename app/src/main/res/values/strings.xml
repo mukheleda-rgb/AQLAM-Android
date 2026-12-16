@@ -143,9 +143,7 @@
     <string name="local_ui_card_opacity">Card opacity</string>
     <string name="local_ui_book_grid_view">Book grid view</string>
     <string name="local_ui_arrange_home_sections">Arrange home sections</string>
-    <string name="local_ui_title_and_tab_effects">Title and tab effects</string>
     <string name="local_ui_tab_transition">Tab transition</string>
-    <string name="local_ui_title_effect">Title effect</string>
     <string name="local_ui_choose_a_book_folder">Choose a book folder</string>
     <string name="local_ui_aqlam_imports_copies_from_the_folders_yo">AQLAM imports copies from the folders you choose and leaves the original files untouched.</string>
     <string name="local_ui_select_the_folder_again_to_restore_acces">Select the folder again to restore access</string>
@@ -252,4 +250,7 @@
     <string name="local_reader_unable_to_render_page">Unable to render page</string>
     <string name="local_reader_page">Page </string>
     <string name="local_reader_tap_to_mark_cancel">Tap to mark • Cancel</string>
+    <string name="library_scan_device">Scan device</string>
+    <string name="library_scan_device_explanation">Search the device for supported books. This needs access to all files. You can keep using chosen folders instead.</string>
+    <string name="library_scan_device_enable">Enable device scan</string>
 </resources>

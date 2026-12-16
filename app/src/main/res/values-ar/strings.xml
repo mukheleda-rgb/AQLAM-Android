@@ -143,9 +143,7 @@
     <string name="local_ui_card_opacity">شفافية البطاقات</string>
     <string name="local_ui_book_grid_view">عرض بطاقات الكتب</string>
     <string name="local_ui_arrange_home_sections">ترتيب أقسام الرئيسية</string>
-    <string name="local_ui_title_and_tab_effects">تأثيرات العنوان والتبويبات</string>
     <string name="local_ui_tab_transition">انتقال التبويبات</string>
-    <string name="local_ui_title_effect">تأثير العنوان</string>
     <string name="local_ui_choose_a_book_folder">اختيار مجلد كتب</string>
     <string name="local_ui_aqlam_imports_copies_from_the_folders_yo">يستورد أقلام نسخاً من المجلدات التي تختارها فقط، ولا يغير الملفات الأصلية.</string>
     <string name="local_ui_select_the_folder_again_to_restore_acces">اختر المجلد مرة ثانية لاستعادة الوصول</string>
@@ -252,4 +250,7 @@
     <string name="local_reader_unable_to_render_page">تعذر عرض الصفحة</string>
     <string name="local_reader_page">صفحة </string>
     <string name="local_reader_tap_to_mark_cancel">المس موضع العلامة • إلغاء</string>
+    <string name="library_scan_device">فحص الجهاز</string>
+    <string name="library_scan_device_explanation">ابحث عن الكتب المدعومة في الجهاز. يتطلب هذا السماح بالوصول إلى كل الملفات. بإمكانك الاكتفاء بالمجلدات المحددة.</string>
+    <string name="library_scan_device_enable">تفعيل فحص الجهاز</string>
 </resources>
