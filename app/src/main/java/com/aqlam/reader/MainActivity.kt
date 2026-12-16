@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
      scope.launch{val ok=withContext(Dispatchers.IO){try{contentResolver.openOutputStream(uri)?.use{it.write(data.toByteArray(Charsets.UTF_8))}!=null}catch(e:Exception){false}};operationMessage=if(ok) (if(arabic)"تم حفظ النسخة الاحتياطية" else "Backup saved") else (if(arabic)"تعذر الحفظ" else "Backup failed")}
     }
    }
-   var restoreData by remember { mutableStateOf<String?>(null) }
+   var restoreData by remember { mutableStateOf<BackupRestore.Payload?>(null) }
    var archiveBusy by remember{mutableStateOf(false)}
    var archiveUri by remember{mutableStateOf<Uri?>(null)}
    val archiveSave=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")){uri->if(uri!=null)scope.launch{
@@ -213,11 +213,40 @@ class MainActivity : ComponentActivity() {
     try{withContext(Dispatchers.IO){contentResolver.openInputStream(uri)?.use{FullBackup.restore(this@MainActivity,it)}?:error("Input unavailable")};ReadingWidget.refresh(this@MainActivity);ReadingReminder.schedule(this@MainActivity);recreate()}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){operationMessage=if(arabic)"تعذرت الاستعادة" else "Restore failed"}finally{archiveBusy=false}
    }}){Text(if(arabic)"استعادة" else "Restore")}},dismissButton={TextButton(onClick={archiveUri=null}){Text(if(arabic)"إلغاء" else "Cancel")}})
    val restorePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{
-    restoreData=withContext(Dispatchers.IO){try{contentResolver.openInputStream(uri)?.bufferedReader()?.use{reader->val buf=CharArray(2000000);val n=reader.read(buf);if(n>0)String(buf,0,n)else null}}catch(e:Exception){null}}
+    restoreData = withContext(Dispatchers.IO) {
+     try {
+      contentResolver.openInputStream(uri)?.use { BackupRestore.read(it) }
+     } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+     } catch (e: Exception) {
+      android.util.Log.w("AQLAM", "Invalid backup", e)
+      null
+     }
+    }
     if(restoreData==null)operationMessage=if(arabic)"تعذر قراءة النسخة" else "Cannot read backup"
    }}
    if(restoreData!=null)AlertDialog(onDismissRequest={restoreData=null},title={Text(if(arabic)"استعادة الرفوف والمفضلات؟" else "Restore shelves and favorites?")},text={Text(if(arabic)"سيتم استبدال بيانات الرفوف والمفضلات الحالية، دون حذف ملفات الكتب." else "Current shelf and favorite metadata will be replaced. Book files are not deleted.")},confirmButton={TextButton(onClick={
-    try{val obj=JSONObject(restoreData!!);require(obj.getInt("version")==1);val raw=obj.getJSONArray("shelves").toString();val restored=loadShelves(raw);require(restored.size==obj.getJSONArray("shelves").length());val fav=loadPaths(obj.getJSONArray("favorites").toString()).toSet();val rec=loadPaths(obj.getJSONArray("recent").toString());val pin=obj.optString("favoriteShelf");obj.optJSONObject("reading")?.let{ReaderExtras.restorePrefs(getSharedPreferences("reading",MODE_PRIVATE),it)};obj.optJSONObject("statistics")?.let{ReaderExtras.restorePrefs(getSharedPreferences("reading_stats",MODE_PRIVATE),it)};obj.optJSONObject("settings")?.let{ReaderExtras.restorePrefs(prefs,it)};saveShelves(restored);favorites=fav;recent=rec;favoriteShelf=pin;prefs.edit().putStringSet("favorites",fav).putString("recent",JSONArray(rec).toString()).putString("favoriteShelf",pin).apply();operationMessage=if(arabic)"تمت الاستعادة؛ أعد فتح التطبيق لتحديث المظهر" else "Restored; reopen app to update appearance"}catch(e:Exception){operationMessage=if(arabic)"نسخة غير صالحة" else "Invalid backup"};restoreData=null
+    val payload = restoreData!!
+    restoreData = null
+    try {
+     BackupRestore.apply(
+      payload,
+      getSharedPreferences("reading", MODE_PRIVATE),
+      getSharedPreferences("reading_stats", MODE_PRIVATE),
+      prefs
+     )
+     shelves = loadShelves(prefs.getString("shelves", "[]") ?: "[]")
+     favorites = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
+     recent = loadPaths(prefs.getString("recent", "[]") ?: "[]")
+     favoriteShelf = prefs.getString("favoriteShelf", "") ?: ""
+     ReadingWidget.refresh(this@MainActivity)
+     ReadingReminder.schedule(this@MainActivity)
+     operationMessage = if (arabic) "تمت الاستعادة؛ أعد فتح التطبيق لتحديث المظهر"
+      else "Restored; reopen app to update appearance"
+    } catch (e: Exception) {
+     android.util.Log.w("AQLAM", "Restore failed", e)
+     operationMessage = if (arabic) "نسخة غير صالحة" else "Invalid backup"
+    }
    }){Text(if(arabic)"استعادة" else "Restore")}},dismissButton={TextButton(onClick={restoreData=null}){Text(if(arabic)"إلغاء" else "Cancel")}})
    var addToShelf by remember { mutableStateOf<BookEntry?>(null) }
    var editShelf by remember { mutableStateOf<Shelf?>(null) }
@@ -583,7 +612,7 @@ class MainActivity : ComponentActivity() {
     }},confirmButton={TextButton(onClick={addToShelf=null}){Text(if(arabic) "تم" else "Done")}}) }
     editShelf?.let { shelf -> AlertDialog(onDismissRequest={editShelf=null},title={Text(if(arabic) "اسم الرف" else "Shelf name")},text={OutlinedTextField(shelfName,{shelfName=it},singleLine=true)},confirmButton={TextButton(enabled=shelfName.isNotBlank(),onClick={val updated=shelf.copy(name=shelfName.trim());saveShelves(if(shelves.any { it.id==shelf.id }) shelves.map { if(it.id==shelf.id) updated else it } else shelves+updated);editShelf=null}){Text(if(arabic) "حفظ" else "Save")}}) }
     removeShelf?.let { shelf -> AlertDialog(onDismissRequest={removeShelf=null},title={Text(if(arabic) "حذف الرف فقط؟" else "Delete shelf only?")},confirmButton={TextButton(onClick={saveShelves(shelves.filterNot { it.id==shelf.id });removeShelf=null}){Text(if(arabic) "حذف" else "Delete")}},dismissButton={TextButton(onClick={removeShelf=null}){Text(if(arabic) "إلغاء" else "Cancel")}}) }
-    info?.let { book -> AlertDialog(onDismissRequest={info=null},title={Text(book.name)},text={Text(book.path+"\\n"+android.text.format.Formatter.formatFileSize(this@MainActivity,book.size))},confirmButton={TextButton(onClick={info=null}){Text("OK")}}) }
+    info?.let { book -> AlertDialog(onDismissRequest={info=null},title={Text(book.name)},text={Text(book.path+"\n"+android.text.format.Formatter.formatFileSize(this@MainActivity,book.size))},confirmButton={TextButton(onClick={info=null}){Text("OK")}}) }
     }
    }
   }
@@ -715,12 +744,25 @@ class MainActivity : ComponentActivity() {
  private fun epubCover(path:String):Bitmap? = try { java.util.zip.ZipFile(path).use { zip -> val entry=zip.entries().asSequence().firstOrNull { !it.isDirectory && it.name.contains("cover",true) && it.name.substringAfterLast('.').lowercase() in setOf("jpg","jpeg","png","webp") && it.size in 1..10000000 }; if(entry==null) null else zip.getInputStream(entry).use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize=4 }) } } } catch(e:Exception){null}
  @Composable private fun ReaderScreen(book:BookEntry,arabic:Boolean,close:()->Unit) {
   val stats=getSharedPreferences("reading_stats",MODE_PRIVATE)
-  LaunchedEffect(book.path){
-   while(true){
+  var lastInteraction by remember(book.path) { mutableStateOf<Long?>(null) }
+  fun recordInteraction() {
+   lastInteraction = android.os.SystemClock.elapsedRealtime()
+  }
+  DisposableEffect(book.path) {
+   val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+    if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) lastInteraction = null
+   }
+   lifecycle.addObserver(observer)
+   onDispose { lifecycle.removeObserver(observer) }
+  }
+  LaunchedEffect(book.path) {
+   while (true) {
     kotlinx.coroutines.delay(60000)
-    if(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){
-     val day=java.time.LocalDate.now().toString()
-     stats.edit().putInt(day,stats.getInt(day,0)+1).apply();ReadingWidget.refresh(this@MainActivity)
+    val resumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+    if (resumed && StageOneLogic.recentlyActive(android.os.SystemClock.elapsedRealtime(), lastInteraction)) {
+     val day = java.time.LocalDate.now().toString()
+     stats.edit().putInt(day, stats.getInt(day, 0) + 1).apply()
+     ReadingWidget.refresh(this@MainActivity)
     }
    }
   }
@@ -747,7 +789,7 @@ class MainActivity : ComponentActivity() {
   var selectionMode by remember{mutableStateOf(false)}
   var richEpub by remember{mutableStateOf(false)}
   val epub=book.name.endsWith(".epub",true)
-  if(richEpub)EpubRichDialog(book.path,arabic,onTextMode={richEpub=false},close=close)
+  if(richEpub)EpubRichDialog(book.path,arabic,onTextMode={richEpub=false},onInteraction={recordInteraction()},close=close)
   val speaker=remember{ReaderSpeaker(this@MainActivity)}
   DisposableEffect(speaker){onDispose{speaker.close()}}
   DisposableEffect(Unit){val old=window.attributes.screenBrightness;onDispose{window.attributes=window.attributes.apply{screenBrightness=old}}}
@@ -792,7 +834,14 @@ class MainActivity : ComponentActivity() {
   var retry by remember(book.path){mutableIntStateOf(0)}
   val count by produceState(-1,book.path,retry) { value=-1;value=if(pdf)withContext(Dispatchers.IO){render(0,32).second}else 0 }
   val content by produceState<String?>(null,book.path,retry){if(!pdf){value=null;value=withContext(Dispatchers.IO){try{LargeText.read(File(book.path))}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){""}}}}
-  Box(Modifier.fillMaxSize().background(paperColor)){
+  Box(Modifier.fillMaxSize().background(paperColor).pointerInput(book.path) {
+   awaitPointerEventScope {
+    while (true) {
+     val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+     if (event.changes.any { it.pressed }) recordInteraction()
+    }
+   }
+  }) {
    if((pdf&&count<0)||(!pdf&&content==null))Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally){CircularProgressIndicator();Text(if(arabic)"جارٍ فتح الكتاب" else "Opening book");TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")}}
    else if((pdf&&count==0)||(!pdf&&content.isNullOrBlank()))Column(Modifier.align(Alignment.Center).padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(if(arabic)"تعذر قراءة الملف: قد يكون تالفاً أو محمياً أو غير مدعوم." else "Cannot read this file: damaged, protected or unsupported.");Row{TextButton(onClick={retry++}){Text(if(arabic)"إعادة المحاولة" else "Retry")};TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")}};if(epub)TextButton(onClick={richEpub=true}){Text("EPUB")}}
    else {
@@ -802,13 +851,26 @@ class MainActivity : ComponentActivity() {
     val continuousList=rememberLazyListState(initialFirstVisibleItemIndex=page.coerceIn(0,total-1))
     val useContinuous=pdf&&continuous
     LaunchedEffect(useContinuous,total){if(useContinuous){continuousList.scrollToItem(state.currentPage.coerceIn(0,total-1));snapshotFlow{continuousList.firstVisibleItemIndex}.distinctUntilChanged().collect{index->if(state.currentPage!=index)state.scrollToPage(index.coerceIn(0,total-1))}}}
-    LaunchedEffect(state.settledPage,total){page=state.settledPage;prefs.edit().putInt(book.path,page).putInt("total:"+book.path,total).apply()}
+    LaunchedEffect(state.settledPage,total){if(page!=state.settledPage)recordInteraction();page=state.settledPage;prefs.edit().putInt(book.path,page).putInt("total:"+book.path,total).apply()}
     DisposableEffect(state,total,book.path){onDispose{prefs.edit().putInt(book.path,state.settledPage.coerceIn(0,total-1)).putInt("total:"+book.path,total).apply()}}
     suspend fun jump(index:Int){val target=index.coerceIn(0,total-1);if(useContinuous)continuousList.scrollToItem(target);state.scrollToPage(target)}
     var zoom by remember(state.currentPage){mutableFloatStateOf(1f)}
     var invertPdf by remember{mutableStateOf(prefs.getBoolean("invertPdf",false))}
     var pan by remember(state.currentPage){mutableStateOf(Offset.Zero)}
-    var markers by remember(book.path){mutableStateOf(loadPaths(prefs.getString("marks:"+book.path,"[]") ?: "[]").toSet())}
+    var markers by remember(book.path) {
+     mutableStateOf(loadPaths(prefs.getString("marks:" + book.path, "[]") ?: "[]").mapNotNull { raw ->
+      try {
+       PageMark.decode(raw, prefs.getInt("markColor", 0).coerceIn(0, 3))
+      } catch (e: Exception) {
+       android.util.Log.w("AQLAM", "Invalid page mark", e)
+       null
+      }
+     }.toSet())
+    }
+    fun persistMarks() {
+     prefs.edit().putString("marks:" + book.path, JSONArray(markers.map { it.encode() }).toString()).apply()
+    }
+    LaunchedEffect(book.path) { persistMarks() }
     var markMode by remember { mutableStateOf(false) }
     val readerScope=rememberCoroutineScope()
     var searchOpen by remember { mutableStateOf(false) }
@@ -834,7 +896,14 @@ class MainActivity : ComponentActivity() {
     if(annotationOpen)AlertDialog(onDismissRequest={annotationOpen=false},title={Text(if(arabic)"العلامات والملاحظات والتظليل" else "Annotations")},text={LazyColumn(Modifier.heightIn(max=380.dp)){
      items(passages){h->Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={annotationOpen=false;readerScope.launch{jump(h.page)}},modifier=Modifier.weight(1f)){Text(h.quote,color=markColors[h.color.coerceIn(0,3)],maxLines=3)};TextButton(onClick={passages=passages.filterNot{it.id==h.id};PassageStore.save(prefs,book.path,passages)}){Text("×")}}}
      items(highlights.entries.toList()){h->Row(verticalAlignment=Alignment.CenterVertically){Text(h.key,Modifier.weight(1f),color=markColors[h.value.coerceIn(0,3)]);TextButton(onClick={highlights=highlights-h.key;ReaderExtras.saveHighlights(prefs,book.path,highlights)}){Text("×")}}}
-     items(markers.toList()){m->TextButton(onClick={m.substringBefore(":").toIntOrNull()?.let{readerScope.launch{jump(it)}};annotationOpen=false}){Text((if(arabic)"علامة صفحة " else "Bookmark ")+((m.substringBefore(":").toIntOrNull()?:0)+1))}}
+     items(markers.toList()) { mark ->
+      TextButton(onClick = {
+       readerScope.launch { jump(mark.page) }
+       annotationOpen = false
+      }) {
+       Text((if (arabic) "علامة صفحة " else "Bookmark ") + (mark.page + 1))
+      }
+     }
      items(prefs.all.entries.filter{it.key.startsWith("note:"+book.path+":")}.toList()){n->TextButton(onClick={n.key.substringAfterLast(":").toIntOrNull()?.let{readerScope.launch{jump(it)}};annotationOpen=false}){Text(n.key.substringAfterLast(":")+" • "+n.value.toString())}}
     }},confirmButton={TextButton(onClick={annotationOpen=false}){Text(if(arabic)"إغلاق" else "Close")}})
     val pdfMatches by produceState<List<Int>?>(null,query,searchOpen,book.path){value=null;if(pdf&&!comic&&searchOpen&&query.isNotBlank()&&Build.VERSION.SDK_INT>=35){kotlinx.coroutines.delay(350);value=withContext(Dispatchers.IO){ReaderExtras.pdfMatches(book.path,query)}}else value=emptyList()}
@@ -848,7 +917,13 @@ class MainActivity : ComponentActivity() {
      LazyColumn(Modifier.heightIn(max=280.dp)){items(matches){i->TextButton(onClick={searchOpen=false;readerScope.launch{jump(i)}}){Text("${i+1}: "+if(pdf)"" else chunks[i].take(100))}}}
     }},confirmButton={TextButton(onClick={searchOpen=false}){Text(if(arabic)"إغلاق" else "Close")}})
     if(noteOpen)AlertDialog(onDismissRequest={noteOpen=false},title={Text(if(arabic)"ملاحظة الصفحة" else "Page note")},text={OutlinedTextField(note,{note=it})},confirmButton={TextButton(onClick={prefs.edit().putString("note:"+book.path+":"+state.currentPage,note).apply();noteOpen=false}){Text(if(arabic)"حفظ" else "Save")}})
-    fun saveMark(index:Int,y:Float){val key=index.toString()+":"+y.coerceIn(0f,1f);markers=markers+key;prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply();markMode=false}
+    fun saveMark(index: Int, y: Float) {
+     val position = y.coerceIn(0f, 1f)
+     markers = markers.filterNot { it.page == index && it.position == position }.toSet() +
+      PageMark(index, position, markColor)
+     persistMarks()
+     markMode = false
+    }
     val body: @Composable (Int)->Unit = { index ->
      val offset=if(useContinuous)0f else if(dual && !vertical && state.layoutInfo.visiblePagesInfo.size>=2)abs(state.currentPageOffsetFraction) else abs(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(0f,1f)
      Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode,selectionMode){if(!selectionMode)detectTapGestures(onTap={if(markMode){saveMark(index,it.y/size.height);controls=true}else controls=!controls},onDoubleTap={tap->if(zoom>1.01f){zoom=1f;pan=Offset.Zero}else{zoom=2.5f;pan=(Offset(size.width/2f,size.height/2f)-tap)*1.5f};controls=false})}.pointerInput(index,selectionMode){if(!selectionMode)awaitEachGesture {
@@ -888,7 +963,12 @@ class MainActivity : ComponentActivity() {
        else Text(styled,Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),style=textStyle)
       }
       if(effect==4 && !vertical && !useContinuous && zoom<=1.01f && offset>.001f)PaperFoldOverlay(offset,arabic!=((state.currentPage-index+state.currentPageOffsetFraction)>0),paperColor)
-      Canvas(Modifier.fillMaxSize()){markers.filter{it.substringBefore(":")==index.toString()}.forEach{m->val y=(m.substringAfter(":").toFloatOrNull() ?: 0f)*size.height;drawLine(markColors[markColor].copy(alpha=.65f),Offset(0f,y),Offset(size.width,y),8f)}}
+      Canvas(Modifier.fillMaxSize()) {
+       markers.filter { it.page == index }.forEach { mark ->
+        val y = mark.position * size.height
+        drawLine(markColors[mark.color].copy(alpha = .65f), Offset(0f, y), Offset(size.width, y), 8f)
+       }
+      }
       }
      }
     }
@@ -929,7 +1009,10 @@ class MainActivity : ComponentActivity() {
        ReaderToolButton(ink=toolbarInk,onClick={noteOpen=true}){Text(if(arabic)"ملاحظة" else "Note")}
        ReaderToolButton(ink=toolbarInk,onClick={markColor=(markColor+1)%4;prefs.edit().putInt("markColor",markColor).apply()}){Box(Modifier.size(22.dp).background(markColors[markColor],RoundedCornerShape(5.dp)))}
        ReaderToolButton(ink=toolbarInk,onClick={markMode=true;controls=false}){Text(if(arabic)"تحديد موضع" else "Mark position")}
-       ReaderToolButton(ink=toolbarInk,onClick={markers=markers.filterNot{it.substringBefore(":")==state.currentPage.toString()}.toSet();prefs.edit().putString("marks:"+book.path,JSONArray(markers.toList()).toString()).apply()}){Text(if(arabic)"مسح العلامة" else "Clear mark")}
+       ReaderToolButton(ink = toolbarInk, onClick = {
+        markers = markers.filterNot { it.page == state.currentPage }.toSet()
+        persistMarks()
+       }) { Text(if (arabic) "مسح العلامة" else "Clear mark") }
       }
 
       HorizontalDivider(color=toolbarInk.copy(alpha=.16f))
@@ -978,12 +1061,27 @@ class MainActivity : ComponentActivity() {
  }
  @Composable private fun ReadingStats(arabic:Boolean,bg:Bitmap?,opacity:Float){
   val stats=getSharedPreferences("reading_stats",MODE_PRIVATE)
-  val today=java.time.LocalDate.now().toString()
-  var goal by remember{mutableIntStateOf(stats.getInt("goal",30).coerceIn(5,120))}
-  var details by remember{mutableStateOf(false)}
-  val daily=stats.getInt(today,0)
-  val month=stats.all.entries.filter{it.key.startsWith(today.take(7))}.sumOf{it.value as? Int ?: 0}
-  val year=stats.all.entries.filter{it.key.startsWith(today.take(4))}.sumOf{it.value as? Int ?: 0}
+  var values by remember { mutableStateOf(stats.all.toMap()) }
+  DisposableEffect(stats) {
+   val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    values = stats.all.toMap()
+   }
+   stats.registerOnSharedPreferenceChangeListener(listener)
+   values = stats.all.toMap()
+   onDispose { stats.unregisterOnSharedPreferenceChangeListener(listener) }
+  }
+  var today by remember { mutableStateOf(java.time.LocalDate.now().toString()) }
+  LaunchedEffect(Unit) {
+   while (true) {
+    kotlinx.coroutines.delay(60000)
+    today = java.time.LocalDate.now().toString()
+   }
+  }
+  val goal = (values["goal"] as? Int ?: 30).coerceIn(5, 120)
+  var details by remember { mutableStateOf(false) }
+  val daily = values[today] as? Int ?: 0
+  val month = values.entries.filter { it.key.startsWith(today.take(7)) }.sumOf { it.value as? Int ?: 0 }
+  val year = values.entries.filter { it.key.startsWith(today.take(4)) }.sumOf { it.value as? Int ?: 0 }
   val tint=if(bg!=null)remember(bg){Color(bg.getPixel(bg.width/2,bg.height/2))}else MaterialTheme.colorScheme.primaryContainer
   val ink=if(tint.luminance()>.4f)Color.Black else Color.White
   Card(onClick={details=true},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=tint.copy(alpha=opacity.coerceAtLeast(.78f)),contentColor=ink)){
@@ -995,10 +1093,10 @@ class MainActivity : ComponentActivity() {
   }
   if(details)AlertDialog(onDismissRequest={details=false},title={Text(if(arabic)"إعدادات القراءة" else "Reading settings")},text={Column{
    Text((if(arabic)"الهدف اليومي بالدقائق: " else "Daily goal in minutes: ")+goal)
-   Slider(goal.toFloat(),{goal=it.toInt();stats.edit().putInt("goal",goal).apply();ReadingWidget.refresh(this@MainActivity)},valueRange=5f..120f,steps=22)
+   Slider(goal.toFloat(),{stats.edit().putInt("goal",it.toInt()).apply();ReadingWidget.refresh(this@MainActivity)},valueRange=5f..120f,steps=22)
    ReadingReminderSettings(arabic)
    Text(if(arabic)"آخر سبعة أيام" else "Last seven days")
-   Row(Modifier.fillMaxWidth().height(96.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.Bottom){val values=(6 downTo 0).map{d->java.time.LocalDate.now().minusDays(d.toLong())}.map{d->d to stats.getInt(d.toString(),0)};val max=values.maxOf{it.second}.coerceAtLeast(1);values.forEach{(d,n)->Column(horizontalAlignment=Alignment.CenterHorizontally){Text(n.toString(),fontSize=10.sp);Box(Modifier.width(18.dp).height((52f*n/max).coerceAtLeast(2f).dp).background(MaterialTheme.colorScheme.primary,RoundedCornerShape(4.dp)));Text(d.dayOfMonth.toString(),fontSize=10.sp)}}}
+   Row(Modifier.fillMaxWidth().height(96.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.Bottom){val week=(6 downTo 0).map{d->java.time.LocalDate.parse(today).minusDays(d.toLong())}.map{d->d to (values[d.toString()] as? Int ?: 0)};val max=week.maxOf{it.second}.coerceAtLeast(1);week.forEach{(d,n)->Column(horizontalAlignment=Alignment.CenterHorizontally){Text(n.toString(),fontSize=10.sp);Box(Modifier.width(18.dp).height((52f*n/max).coerceAtLeast(2f).dp).background(MaterialTheme.colorScheme.primary,RoundedCornerShape(4.dp)));Text(d.dayOfMonth.toString(),fontSize=10.sp)}}}
   }},confirmButton={TextButton(onClick={details=false}){Text(if(arabic)"تم" else "Done")}})
  }
  private fun displayTitle(book:BookEntry)=getSharedPreferences("mira",MODE_PRIVATE).getString("title:"+book.path,"").orEmpty().ifBlank{book.name}
@@ -1101,3 +1199,4 @@ class MainActivity : ComponentActivity() {
   return result
  }
 }
+

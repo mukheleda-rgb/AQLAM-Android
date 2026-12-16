@@ -16,12 +16,12 @@ internal object ExtraBooks{
    parser.next()
   };return out.take(limit).toString()
  }
- fun read(file:File,limit:Int):String=if(file.extension.lowercase() in setOf("mobi","azw","azw3"))PalmBook.read(file,limit) else if(file.extension.equals("doc",true))LegacyWord.read(file,limit) else try{file.inputStream().use{readStream(it,file.extension.lowercase(),limit)}}catch(e:Exception){""}
+ fun read(file:File,limit:Int):String=if(file.extension.lowercase() in setOf("mobi","azw","azw3"))PalmBook.read(file,limit) else if(file.extension.equals("doc",true))LegacyWord.read(file,limit) else try{file.inputStream().use{readStream(it,file.extension.lowercase(),limit)}}catch(e:Exception){android.util.Log.w("AQLAM", "Book read failed", e);""}
  fun readStream(input:InputStream,ext:String,limit:Int):String=when(ext){
   "docx"->ZipInputStream(input).use{z->var result="";while(true){val e=z.nextEntry?:break;if(e.name=="word/document.xml"){result=xml(z,limit);break}};result}
   "fb2"->xml(input,limit)
   "xhtml"->android.text.Html.fromHtml(bounded(input,limit*2),0).toString().take(limit)
-  "rtf"->bounded(input,limit*2).replace(Regex("\\\\par\\b"),"\n").replace(Regex("\\\\[a-zA-Z]+-?\\d* ?"),"").replace(Regex("[{}]"),"").take(limit)
+  "rtf" -> RtfText.read(input, limit)
   else->bounded(input,limit)
  }
 }

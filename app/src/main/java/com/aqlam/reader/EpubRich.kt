@@ -45,7 +45,7 @@ internal object EpubPackage{
   return try{ZipFile(file).use{zip->val e=zip.getEntry(path)?:return denied();if(e.size !in 0..20_000_000)return denied();val type=when(path.substringAfterLast('.').lowercase()){"html","htm","xhtml"->"text/html";"css"->"text/css";"jpg","jpeg"->"image/jpeg";"png"->"image/png";"gif"->"image/gif";"webp"->"image/webp";"svg"->"image/svg+xml";"ttf"->"font/ttf";"otf"->"font/otf";"woff"->"font/woff";"woff2"->"font/woff2";else->return denied()};val bytes=zip.getInputStream(e).use{input->val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192);while(out.size()<=20_000_000){val n=input.read(buffer,0,minOf(buffer.size,20_000_001-out.size()));if(n<0)break;out.write(buffer,0,n);if(out.size()>=20_000_001)break};out.toByteArray()};if(bytes.size>20_000_000)return denied();WebResourceResponse(type,if(type.startsWith("text/")||type=="image/svg+xml")"UTF-8" else null,ByteArrayInputStream(bytes)).apply{responseHeaders=mapOf("Content-Security-Policy" to "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; script-src 'none'; connect-src 'none'; frame-src 'none'; form-action 'none'")}}}catch(e:Exception){denied()}
  }
 }
-@Composable internal fun EpubRichDialog(file:String,arabic:Boolean,onTextMode:()->Unit,close:()->Unit){
+@Composable internal fun EpubRichDialog(file:String,arabic:Boolean,onTextMode:()->Unit,onInteraction:()->Unit={},close:()->Unit){
  val ctx=LocalContext.current;val prefs=ctx.getSharedPreferences("reading",0)
  val chapters by produceState<List<EpubPackage.Chapter>?>(null,file){value=withContext(Dispatchers.IO){EpubPackage.chapters(file)}}
  var selected by remember(file){mutableIntStateOf(prefs.getInt("epubChapter:"+file,0).coerceAtLeast(0))}
@@ -64,14 +64,18 @@ internal object EpubPackage{
       webViewClient=object:WebViewClient(){
        override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest)=EpubPackage.response(file,request.url)
        override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean=true
+      };setOnTouchListener { _, event ->
+       if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN ||
+        event.actionMasked == android.view.MotionEvent.ACTION_MOVE) onInteraction()
+       false
       };web=this
      }},update={if(it.url!=url)it.loadUrl(url)})
      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-      TextButton(enabled=index>0,onClick={selected=index-1;prefs.edit().putInt("epubChapter:"+file,selected).apply()}){Text(if(arabic)"السابق" else "Previous")}
+      TextButton(enabled=index>0,onClick={onInteraction();selected=index-1;prefs.edit().putInt("epubChapter:"+file,selected).apply()}){Text(if(arabic)"السابق" else "Previous")}
       Text((index+1).toString()+"/"+list.size)
-      TextButton(enabled=index<list.lastIndex,onClick={selected=index+1;prefs.edit().putInt("epubChapter:"+file,selected).apply()}){Text(if(arabic)"التالي" else "Next")}
+      TextButton(enabled=index<list.lastIndex,onClick={onInteraction();selected=index+1;prefs.edit().putInt("epubChapter:"+file,selected).apply()}){Text(if(arabic)"التالي" else "Next")}
      }
-     if(toc)AlertDialog(onDismissRequest={toc=false},title={Text(if(arabic)"الفصول" else "Chapters")},text={LazyColumn(Modifier.heightIn(max=400.dp)){itemsIndexed(list){i,ch->TextButton(onClick={selected=i;prefs.edit().putInt("epubChapter:"+file,i).apply();toc=false}){Text(ch.title)}}}},confirmButton={TextButton(onClick={toc=false}){Text(if(arabic)"إغلاق" else "Close")}})
+     if(toc)AlertDialog(onDismissRequest={toc=false},title={Text(if(arabic)"الفصول" else "Chapters")},text={LazyColumn(Modifier.heightIn(max=400.dp)){itemsIndexed(list){i,ch->TextButton(onClick={onInteraction();selected=i;prefs.edit().putInt("epubChapter:"+file,i).apply();toc=false}){Text(ch.title)}}}},confirmButton={TextButton(onClick={toc=false}){Text(if(arabic)"إغلاق" else "Close")}})
     }
     HorizontalDivider()
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")};TextButton(onClick={toc=true}){Text(if(arabic)"الفهرس" else "Contents")};TextButton(onClick=onTextMode){Text(if(arabic)"نصي" else "Text")};Spacer(Modifier.weight(1f));TextButton(onClick={web?.zoomIn()}){Text("+")};TextButton(onClick={web?.zoomOut()}){Text("−")}}
@@ -79,3 +83,4 @@ internal object EpubPackage{
   }
  }
 }
+
