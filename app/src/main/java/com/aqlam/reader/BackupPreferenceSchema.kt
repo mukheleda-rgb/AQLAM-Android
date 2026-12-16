@@ -27,7 +27,28 @@ internal object BackupPreferenceSchema {
     private val settingsStrings = setOf("activeFontFile", "activeFontLabel", "favoriteShelf")
     private val settingsSets = setOf("favorites", "formats", "hiddenHome")
 
+    internal fun document(text: String): JSONObject =
+        json(text) as? JSONObject ?: error("Expected JSON object")
+
     private fun json(text: String): Any {
+        // Limit parser nesting before JsonTokener descends into an untrusted file.
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (ch in text) {
+            if (inString) {
+                if (escaped) escaped = false
+                else if (ch == '\\') escaped = true
+                else if (ch == '"') inString = false
+            } else when (ch) {
+                '"' -> inString = true
+                '[', '{' -> require(++depth <= 32) { "JSON too deeply nested" }
+                ']', '}' -> require(--depth >= 0)
+                '\'', '/', '#' -> error("Unsupported JSON syntax")
+                '\u0000' -> error("NUL outside a JSON string")
+            }
+        }
+        require(!inString && depth == 0)
         val tokener = JSONTokener(text)
         val value = tokener.nextValue()
         require(tokener.nextClean() == 0.toChar()) { "Trailing JSON content" }
@@ -52,6 +73,11 @@ internal object BackupPreferenceSchema {
     private fun array(value: Any): JSONArray = json(value as? String ?: error("Expected JSON text"))
         as? JSONArray ?: error("Expected JSON array")
 
+    internal fun checkIdentityEntries(value: Any) {
+        require(value is String && value.length <= 6_000_000)
+        array(value)
+    }
+
     private fun obj(value: Any): JSONObject = json(value as? String ?: error("Expected JSON text"))
         as? JSONObject ?: error("Expected JSON object")
 
@@ -71,11 +97,20 @@ internal object BackupPreferenceSchema {
                 value.also { require(it is Boolean) }
             key in settingsInts || key.startsWith("sort:") ->
                 value.also { require(it is Int && it >= 0) }
-            key in settingsFloats -> float(value)
+            key in settingsFloats -> float(value).also {
+                when (key) {
+                    "opacity", "cropY", "cropHeight", "bgDim" -> require(it in 0f..1f)
+                    "coverSize" -> require(it in 1f..512f)
+                    else -> require(it in 0f..100f)
+                }
+            }
             key in settingsSets -> value.also { require(it is Set<*> && it.all { item -> item is String }) }
             key == "shelves" -> value.also { shelves(array(it)) }
             key in setOf("recent", "homeOrder", "shelfOrder") || key.startsWith("bookOrder:") ->
                 value.also { strings(array(it)) }
+            key == "activeFontFile" -> value.also {
+                require(it is String && (it.isBlank() || it.matches(Regex("[A-Za-z0-9_-]{1,100}\\.otf"))))
+            }
             key in settingsStrings || listOf("author:", "title:", "fontLabel:").any(key::startsWith) ->
                 value.also { require(it is String) }
             else -> value // Preserve well-typed keys written by earlier app versions.

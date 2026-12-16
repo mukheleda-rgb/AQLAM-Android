@@ -151,7 +151,11 @@ class MainActivity : ComponentActivity() {
   prefs.registerOnSharedPreferenceChangeListener(metadataListener)
   cardCorners=prefs.getFloat("cardCorners",14f).coerceIn(0f,30f)
   val library = File(filesDir, "books").apply { mkdirs() }
-  val downloads=BookDownloads(this,library)
+  val downloads = BookDownloads(this, library)
+  val reading = getSharedPreferences("reading", MODE_PRIVATE)
+  val bookIdentity = BookIdentityRegistry(this)
+  val trash = BookTrash(this, library)
+  BookTrashCleanupWorker.enqueue(this)
   setContent {
    var arabic by remember { mutableStateOf(prefs.getBoolean("arabic", true)) }
    var dark by remember { mutableStateOf(prefs.getBoolean("dark", true)) }
@@ -167,6 +171,28 @@ class MainActivity : ComponentActivity() {
    var allowed by remember { mutableStateOf(hasFileAccess()) }
    var sort by remember { mutableIntStateOf(prefs.getInt("sort",0).coerceIn(0,2)) }
    var descending by remember { mutableStateOf(prefs.getBoolean("descending",false)) }
+   var shelves by remember { mutableStateOf(loadShelves(prefs.getString("shelves", "[]") ?: "[]")) }
+   var favorites by remember { mutableStateOf(prefs.getStringSet("favorites", emptySet()).orEmpty().toSet()) }
+   var recent by remember { mutableStateOf(loadPaths(prefs.getString("recent", "[]") ?: "[]")) }
+   var favoriteShelf by remember { mutableStateOf(prefs.getString("favoriteShelf", "") ?: "") }
+   var selection by remember { mutableStateOf(emptySet<String>()) }
+   var shelfRevision by remember { mutableIntStateOf(0) }
+   fun reloadLibraryMetadata() {
+    shelves = loadShelves(prefs.getString("shelves", "[]") ?: "[]")
+    favorites = prefs.getStringSet("favorites", emptySet()).orEmpty().toSet()
+    recent = loadPaths(prefs.getString("recent", "[]") ?: "[]")
+    favoriteShelf = prefs.getString("favoriteShelf", "") ?: ""
+    bookLabels = BookLabels.fromPreferences(prefs.all)
+    shelfRevision++
+    metadataRevision++
+   }
+   fun saveShelves(value: List<Shelf>) {
+    shelves = value
+    val encoded = JSONArray(value.map { shelf ->
+     JSONObject().put("id", shelf.id).put("name", shelf.name).put("paths", JSONArray(shelf.paths))
+    })
+    prefs.edit().putString("shelves", encoded.toString()).apply()
+   }
    val scanner = remember {
     IncrementalLibraryScanner { reason, error -> android.util.Log.w("AQLAM", reason, error) }
    }
@@ -192,6 +218,25 @@ class MainActivity : ComponentActivity() {
        val entries = scanner.scan(scanRoots(library, access), requested) { extension ->
         BookFormats.normalize(extension) in BookFormats.all
        }.map { BookEntry(it.path, it.name, it.size, it.modified) }
+       val links = try {
+        val protected = trash.list().map(BookTrashEntry::originalPath).toSet()
+        bookIdentity.reconcile(
+         entries.map { BookIdentityCandidate(it.path, it.size, it.modified) },
+         mayRelink = access,
+         priorityPaths = LibraryMetadata.referencedPaths(prefs, reading),
+         protectedPaths = protected
+        ).also { paths ->
+         if (paths.isNotEmpty()) {
+          LibraryMetadata.relink(prefs, reading, filesDir, paths)
+          bookIdentity.acknowledgeRelinks(paths)
+         }
+        }
+       } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+       } catch (e: Exception) {
+        android.util.Log.w("AQLAM", "Could not reconcile moved library books", e)
+        emptyMap()
+       }
        try {
         val pending = libraryIndex.refresh(
          entries.map { IndexedBook(it.path, it.name, it.size, it.modified) },
@@ -204,9 +249,16 @@ class MainActivity : ComponentActivity() {
        } catch (e: Exception) {
         android.util.Log.w("AQLAM", "Could not refresh the local search index", e)
        }
-       entries
+       entries to links
       }
-      if (generation == scanGeneration) books = found
+      if (generation == scanGeneration) {
+       books = found.first
+       if (found.second.isNotEmpty()) {
+        selection = selection.map { found.second[it] ?: it }.toSet()
+        reloadLibraryMetadata()
+        ReadingWidget.refresh(this@MainActivity)
+       }
+      }
      } catch (e: kotlinx.coroutines.CancellationException) {
       throw e
      } catch (e: Exception) {
@@ -265,8 +317,6 @@ class MainActivity : ComponentActivity() {
    }
    val zipImport=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->if(uri!=null)scope.launch{val n=withContext(Dispatchers.IO){try{contentResolver.openInputStream(uri)?.use{ReaderExtras.importZip(it,library)}?:0}catch(e:Exception){0}};android.widget.Toast.makeText(this@MainActivity,(if(arabic)"كتب مستوردة: " else "Imported: ")+n,android.widget.Toast.LENGTH_SHORT).show();scan(force = true)}}
    var grid by remember { mutableStateOf(prefs.getBoolean("grid",true)) }
-   var shelves by remember { mutableStateOf(loadShelves(prefs.getString("shelves","[]") ?: "[]")) }
-   fun saveShelves(value:List<Shelf>) { shelves=value; prefs.edit().putString("shelves",JSONArray().apply { value.forEach { shelf -> put(JSONObject().put("id",shelf.id).put("name",shelf.name).put("paths",JSONArray(shelf.paths))) } }.toString()).apply() }
    var selected by remember { mutableStateOf<BookEntry?>(null) }
    var reader by remember { mutableStateOf<BookEntry?>(null) }
    var readerOrigin by remember { mutableIntStateOf(0) }
@@ -291,16 +341,155 @@ class MainActivity : ComponentActivity() {
      }
     }
    }
-   var favorites by remember { mutableStateOf(prefs.getStringSet("favorites",emptySet())?.toSet() ?: emptySet()) }
-   var recent by remember { mutableStateOf(loadPaths(prefs.getString("recent","[]") ?: "[]")) }
-   var favoriteShelf by remember { mutableStateOf(prefs.getString("favoriteShelf","") ?: "") }
    LaunchedEffect(reader?.path) { reader?.let { book -> recent=(listOf(book.path)+recent.filterNot { it==book.path }).take(100);prefs.edit().putString("recent",JSONArray(recent).toString()).apply();ReadingWidget.refresh(this@MainActivity) } }
-   var selection by remember { mutableStateOf(emptySet<String>()) }
    var pickerShelf by remember { mutableStateOf<Shelf?>(null) }
    var bulkShelf by remember { mutableStateOf(false) }
    var moveShelf by remember { mutableStateOf(false) }
    var deleteBooks by remember { mutableStateOf(false) }
+   var confirmPermanent by remember { mutableStateOf(false) }
+   var showTrash by remember { mutableStateOf(false) }
+   var fileActionBusy by remember { mutableStateOf(false) }
+   var trashEntries by remember { mutableStateOf(emptyList<BookTrashEntry>()) }
+   var trashDelete by remember { mutableStateOf<BookTrashEntry?>(null) }
    var operationMessage by remember { mutableStateOf("") }
+   suspend fun loadTrash() {
+    val cutoff = System.currentTimeMillis() - BOOK_TRASH_RETENTION_MS
+    trashEntries = withContext(Dispatchers.IO) { trash.list().filter { it.trashedAt > cutoff } }
+   }
+   fun reportFileError(message: String, error: Exception) {
+    android.util.Log.w("AQLAM", message, error)
+    operationMessage = if (arabic) "تعذر إكمال العملية" else "Could not complete the operation"
+   }
+   fun removeBooks(targets: List<BookEntry>, moveToTrash: Boolean) {
+    if (fileActionBusy || targets.isEmpty()) return
+    fileActionBusy = true
+    deleteBooks = false
+    confirmPermanent = false
+    scanJob?.cancel()
+    scope.launch {
+     try {
+      val removed = withContext(Dispatchers.IO) {
+       val changed = linkedSetOf<String>()
+       for (book in targets) {
+        try {
+         val file = File(book.path)
+         if (!file.isFile || file.canonicalPath != book.path ||
+          file.length() != book.size || file.lastModified() != book.modified) continue
+         val success = if (moveToTrash) trash.put(file) != null else file.delete()
+         if (success) changed.add(book.path)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+         throw e
+        } catch (e: Exception) {
+         android.util.Log.w("AQLAM", "Book could not be removed", e)
+        }
+       }
+       if (!moveToTrash && changed.isNotEmpty()) {
+        val reserved = trash.list().map(BookTrashEntry::originalPath).toSet()
+        val purged = changed - reserved
+        LibraryMetadata.removeBooks(prefs, reading, filesDir, purged)
+        bookIdentity.forget(purged)
+       }
+       libraryIndex.removePaths(changed)
+       changed
+      }
+      books = books.filterNot { it.path in removed }
+      selection = selection - removed
+      reloadLibraryMetadata()
+      ReadingWidget.refresh(this@MainActivity)
+      val failed = targets.size - removed.size
+      operationMessage = if (moveToTrash) {
+       if (arabic) "نُقل للسلة: ${removed.size} • تعذّر: $failed"
+       else "Moved to trash: ${removed.size} • Failed: $failed"
+      } else {
+       if (arabic) "حُذف نهائياً: ${removed.size} • تعذّر: $failed"
+       else "Permanently deleted: ${removed.size} • Failed: $failed"
+      }
+     } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+     } catch (e: Exception) {
+      reportFileError("Book deletion did not finish", e)
+     } finally {
+      fileActionBusy = false
+      scan(force = true)
+     }
+    }
+   }
+   fun restoreTrashedBook(item: BookTrashEntry) {
+    if (fileActionBusy) return
+    if (item.trashedAt <= System.currentTimeMillis() - BOOK_TRASH_RETENTION_MS) {
+     trashEntries = trashEntries.filterNot { it.id == item.id }
+     operationMessage = if (arabic) "انتهت مدة استرجاع هذا الكتاب" else "This book’s restore period expired"
+     return
+    }
+    fileActionBusy = true
+    scanJob?.cancel()
+    scope.launch {
+     try {
+      val restored = withContext(Dispatchers.IO) {
+       trash.restore(item.id)?.also { record ->
+        val old = record.entry.originalPath
+        val new = record.restoredFile.canonicalPath
+        if (old != new && !File(old).exists()) {
+         LibraryMetadata.relink(prefs, reading, filesDir, mapOf(old to new))
+        }
+       }
+      }
+      loadTrash()
+      reloadLibraryMetadata()
+      operationMessage = if (restored == null) {
+       if (arabic) "تعذرت استعادة الكتاب" else "Could not restore the book"
+      } else if (arabic) "أُعيد الكتاب إلى المكتبة" else "Book restored to the library"
+     } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+     } catch (e: Exception) {
+      reportFileError("Trash restore did not finish", e)
+     } finally {
+      fileActionBusy = false
+      scan(force = true)
+     }
+    }
+   }
+   fun deleteTrashedBook(item: BookTrashEntry) {
+    if (fileActionBusy) return
+    fileActionBusy = true
+    trashDelete = null
+    scope.launch {
+     try {
+      val removed = withContext(Dispatchers.IO) {
+       trash.remove(item.id)?.also { removedEntry ->
+        val old = removedEntry.originalPath
+        if (!File(old).exists() && trash.list().none { it.originalPath == old }) {
+         val paths = setOf(old)
+         LibraryMetadata.removeBooks(prefs, reading, filesDir, paths)
+         bookIdentity.forget(paths)
+         libraryIndex.removePaths(paths)
+        }
+       }
+      }
+      loadTrash()
+      reloadLibraryMetadata()
+      operationMessage = if (removed == null) {
+       if (arabic) "تعذر الحذف النهائي" else "Could not permanently delete the book"
+      } else if (arabic) "حُذف الكتاب نهائياً" else "Book permanently deleted"
+     } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+     } catch (e: Exception) {
+      reportFileError("Trash deletion did not finish", e)
+     } finally {
+      fileActionBusy = false
+     }
+    }
+   }
+   LaunchedEffect(showTrash) {
+    if (!showTrash) return@LaunchedEffect
+    try {
+     loadTrash()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+     throw e
+    } catch (e: Exception) {
+     reportFileError("Trash list unavailable", e)
+    }
+   }
    var autoShelves by remember { mutableStateOf(prefs.getBoolean("autoShelves",false)) }
    val contentCategories by produceState<Map<String, String>>(emptyMap(), arabic, autoShelves, autoMode) {
     value = emptyMap()
@@ -308,91 +497,72 @@ class MainActivity : ComponentActivity() {
      libraryIndex.observeCategories(arabic).collect { value = it }
     }
    }
-   val backupPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
-    if(uri!=null){val data=JSONObject().put("reading",ReaderExtras.exportPrefs(getSharedPreferences("reading",MODE_PRIVATE))).put("statistics",ReaderExtras.exportPrefs(getSharedPreferences("reading_stats",MODE_PRIVATE))).put("settings",ReaderExtras.exportPrefs(prefs)).put("version",1).put("shelves",JSONArray(prefs.getString("shelves","[]") ?: "[]")).put("favorites",JSONArray(favorites.toList())).put("recent",JSONArray(recent)).put("favoriteShelf",favoriteShelf).toString()
-     scope.launch{val ok=withContext(Dispatchers.IO){try{contentResolver.openOutputStream(uri)?.use{it.write(data.toByteArray(Charsets.UTF_8))}!=null}catch(e:Exception){false}};operationMessage=if(ok) (if(arabic)"تم حفظ النسخة الاحتياطية" else "Backup saved") else (if(arabic)"تعذر الحفظ" else "Backup failed")}
-    }
-   }
-   var restoreData by remember { mutableStateOf<BackupRestore.Payload?>(null) }
-   var archiveBusy by remember{mutableStateOf(false)}
-   var archiveUri by remember{mutableStateOf<Uri?>(null)}
-   val archiveSave=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")){uri->if(uri!=null)scope.launch{
-    archiveBusy=true
-    try{withContext(Dispatchers.IO){contentResolver.openOutputStream(uri)?.use{FullBackup.write(this@MainActivity,it)}?:error("Output unavailable")};operationMessage=if(arabic)"تم حفظ النسخة الشاملة" else "Full backup saved"}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){operationMessage=if(arabic)"تعذر حفظ النسخة" else "Backup failed"}finally{archiveBusy=false}
-   }}
-   val archiveOpen=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->archiveUri=uri}
-   if(archiveUri!=null)AlertDialog(onDismissRequest={archiveUri=null},title={Text(if(arabic)"استعادة النسخة الشاملة؟" else "Restore full backup?")},text={Text(if(arabic)"تُستبدل البيانات والخطوط والخلفيات والأغلفة الموجودة في النسخة، دون حذف الكتب. سيعاد فتح التطبيق." else "Restore saved settings, fonts, backgrounds and covers without deleting books. The app will reopen.")},confirmButton={TextButton(onClick={val uri=archiveUri;archiveUri=null;if(uri!=null)scope.launch{
-    archiveBusy=true
-    try{withContext(Dispatchers.IO){contentResolver.openInputStream(uri)?.use{FullBackup.restore(this@MainActivity,it)}?:error("Input unavailable")};ReadingWidget.refresh(this@MainActivity);ReadingReminder.schedule(this@MainActivity);recreate()}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){operationMessage=if(arabic)"تعذرت الاستعادة" else "Restore failed"}finally{archiveBusy=false}
-   }}){Text(if(arabic)"استعادة" else "Restore")}},dismissButton={TextButton(onClick={archiveUri=null}){Text(if(arabic)"إلغاء" else "Cancel")}})
-   val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-    if (uri != null) scope.launch {
-     restoreData = withContext(Dispatchers.IO) {
-      try {
-       val input = contentResolver.openInputStream(uri) ?: error("Backup input unavailable")
-       input.use { BackupRestore.read(it) }
-      } catch (e: kotlinx.coroutines.CancellationException) {
-       throw e
-      } catch (e: Exception) {
-       android.util.Log.w("AQLAM", "Invalid backup", e)
-       null
+   var archiveBusy by remember { mutableStateOf(false) }
+   var archiveUri by remember { mutableStateOf<Uri?>(null) }
+   val archiveSave = rememberLauncherForActivityResult(
+    ActivityResultContracts.CreateDocument("application/zip")
+   ) { uri ->
+    if (uri != null && !archiveBusy) scope.launch {
+     archiveBusy = true
+     try {
+      val candidates = books.map { BookIdentityCandidate(it.path, it.size, it.modified) }
+      withContext(Dispatchers.IO) {
+       bookIdentity.identifyForBackup(candidates)
+       val output = contentResolver.openOutputStream(uri) ?: error("Backup output is unavailable")
+       output.use { FullBackup.write(this@MainActivity, it) }
       }
-     }
-     if (restoreData == null) {
-      operationMessage = if (arabic) "تعذر قراءة النسخة" else "Cannot read backup"
+      operationMessage = if (arabic) "تم حفظ النسخة الاحتياطية" else "Backup saved"
+     } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+     } catch (e: Exception) {
+      reportFileError("Could not export the library backup", e)
+     } finally {
+      archiveBusy = false
      }
     }
    }
-   restoreData?.let { payload ->
+   val archiveOpen = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    archiveUri = uri
+   }
+   archiveUri?.let { uri ->
     AlertDialog(
-     onDismissRequest = { restoreData = null },
-     title = { Text(if (arabic) "استعادة بيانات أقلام؟" else "Restore AQLAM data?") },
+     onDismissRequest = { archiveUri = null },
+     title = { Text(if (arabic) "استعادة نسخة أقلام؟" else "Restore AQLAM backup?") },
      text = {
-      Text(
-       if (arabic) "تستبدل النسخة الرفوف والمفضلة والسجل والبيانات المحفوظة فيها. لا تُحذف ملفات الكتب."
-       else "Shelves, favorites, history and other included data will be replaced. Book files are not deleted."
-      )
+      Text(if (arabic) "تُستعاد البيانات والتخصيصات الموجودة في النسخة. ملفات الكتب لا تُحذف."
+      else "The included library data and customizations will be restored. Book files are not deleted.")
      },
      confirmButton = {
       TextButton(onClick = {
-       restoreData = null
+       archiveUri = null
+       archiveBusy = true
+       scanJob?.cancel()
        scope.launch {
-        val restored = try {
+        try {
          withContext(Dispatchers.IO) {
-          BackupRestore.apply(
-           payload,
-           getSharedPreferences("reading", MODE_PRIVATE),
-           getSharedPreferences("reading_stats", MODE_PRIVATE),
-           prefs
-          )
+          val input = contentResolver.openInputStream(uri) ?: error("Backup input is unavailable")
+          input.use { FullBackup.restore(this@MainActivity, it) }
          }
-         true
+         try {
+          ReadingWidget.refresh(this@MainActivity)
+          ReadingReminder.schedule(this@MainActivity)
+         } catch (e: Exception) {
+          android.util.Log.w("AQLAM", "Could not refresh widgets after restore", e)
+         }
+         recreate()
         } catch (e: kotlinx.coroutines.CancellationException) {
          throw e
         } catch (e: Exception) {
-         android.util.Log.w("AQLAM", "Restore failed", e)
-         false
+         reportFileError("Could not restore the library backup", e)
+        } finally {
+         archiveBusy = false
         }
-        if (!restored) {
-         operationMessage = if (arabic) "تعذرت الاستعادة" else "Restore failed"
-         return@launch
-        }
-        shelves = loadShelves(prefs.getString("shelves", "[]") ?: "[]")
-        favorites = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
-        recent = loadPaths(prefs.getString("recent", "[]") ?: "[]")
-        favoriteShelf = prefs.getString("favoriteShelf", "") ?: ""
-        try {
-         ReadingWidget.refresh(this@MainActivity)
-         ReadingReminder.schedule(this@MainActivity)
-        } catch (e: Exception) {
-         android.util.Log.w("AQLAM", "Cannot refresh reading widgets after restore", e)
-        }
-        operationMessage = if (arabic) "تمت الاستعادة؛ أعد فتح التطبيق لتحديث المظهر"
-         else "Restored; reopen app to update appearance"
        }
       }) { Text(if (arabic) "استعادة" else "Restore") }
      },
-     dismissButton = { TextButton(onClick = { restoreData = null }) { Text(if (arabic) "إلغاء" else "Cancel") } }
+     dismissButton = {
+      TextButton(onClick = { archiveUri = null }) { Text(if (arabic) "إلغاء" else "Cancel") }
+     }
     )
    }
    var addToShelf by remember { mutableStateOf<BookEntry?>(null) }
@@ -692,12 +862,25 @@ class MainActivity : ComponentActivity() {
           Row(verticalAlignment=Alignment.CenterVertically) { Text("العربية",Modifier.weight(1f)); Switch(arabic,{arabic=it;prefs.edit().putBoolean("arabic",it).apply()}) }
          }
          SettingsSection(if(arabic)"النسخ الاحتياطي والاستعادة" else "Backup & restore"){
-          Row{OutlinedButton(onClick={backupPicker.launch("AQLAM-backup.json")}){Text(if(arabic)"نسخ البيانات" else "Data backup")};TextButton(onClick={restorePicker.launch(arrayOf("application/json","text/plain"))}){Text(if(arabic)"استعادة" else "Restore")}}
-         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){OutlinedButton(enabled=!archiveBusy,onClick={archiveSave.launch("AQLAM-full-backup.zip")},modifier=Modifier.weight(1f)){Text(if(arabic)"نسخة شاملة" else "Full backup")};OutlinedButton(enabled=!archiveBusy,onClick={archiveOpen.launch(arrayOf("application/zip","application/octet-stream"))},modifier=Modifier.weight(1f)){Text(if(arabic)"استعادة شاملة" else "Full restore")}}
+         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          OutlinedButton(
+           onClick = { archiveSave.launch("AQLAM-backup.zip") },
+           enabled = !archiveBusy,
+           modifier = Modifier.weight(1f)
+          ) { Text(if (arabic) "نسخ احتياطي" else "Back up") }
+          OutlinedButton(
+           onClick = { archiveOpen.launch(arrayOf("application/zip", "application/json", "text/plain",
+            "application/octet-stream")) },
+           enabled = !archiveBusy,
+           modifier = Modifier.weight(1f)
+          ) { Text(if (arabic) "استعادة نسخة" else "Restore") }
+         }
          if(archiveBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
          }
         } else if(page==2) {
-         var shelfOrder by remember{mutableStateOf(loadPaths(prefs.getString("shelfOrder","[]") ?: "[]"))}
+         var shelfOrder by remember(shelfRevision) {
+          mutableStateOf(loadPaths(prefs.getString("shelfOrder", "[]") ?: "[]"))
+         }
          val automatic=remember(visibleBooks,arabic,autoShelves,contentCategories,autoMode,bookLabels,recent){if(autoShelves)visibleBooks.groupBy{book->when(autoMode){1->formatOf(book).uppercase();2->bookAuthor(book).ifBlank{if(arabic)"مؤلف غير معروف" else "Unknown author"};3->when(readingStatus(book,recent)){1->if(arabic)"غير مقروءة" else "Unread";2->if(arabic)"قيد القراءة" else "Reading";else->if(arabic)"مقروءة" else "Finished"};else->contentCategories[book.path] ?: fallbackBookTopic(book.path, book.name, arabic)}}.map{(name,members)->Shelf("auto:"+autoMode+":"+name,name,members.map{it.path})}.sortedBy{it.name} else emptyList()}
          val allShown=shelves.filter{sh->sh.paths.isEmpty() || visibleBooks.any{it.path in sh.paths} || books.none{it.path in sh.paths}}+automatic
          val shown=allShown.sortedBy{sh->shelfOrder.indexOf(sh.id).let{if(it<0)Int.MAX_VALUE else it}}
@@ -743,7 +926,9 @@ class MainActivity : ComponentActivity() {
              SortChoice(arabic,shelfSort){shelfSort=it;prefs.edit().putInt("sort:"+shelf.id,it).apply()}
              TextButton(onClick={shelfDesc=!shelfDesc;prefs.edit().putBoolean("desc:"+shelf.id,shelfDesc).apply()}){Text(if(shelfDesc)"↓" else "↑")}
             }
-            var customOrder by remember(shelf.id){mutableStateOf(loadPaths(prefs.getString("bookOrder:"+shelf.id,"[]")?:"[]"))}
+            var customOrder by remember(shelf.id, shelfRevision) {
+             mutableStateOf(loadPaths(prefs.getString("bookOrder:" + shelf.id, "[]") ?: "[]"))
+            }
             var manual by remember(shelf.id){mutableStateOf(prefs.getBoolean("manualBookOrder:"+shelf.id,false))}
             val members=if(manual)visibleBooks.filter{it.path in shelf.paths}.sortedBy{customOrder.indexOf(it.path).let{n->if(n<0)Int.MAX_VALUE else n}}else orderBooks(visibleBooks.filter { it.path in shelf.paths },shelfSort,shelfDesc)
             if(members.isEmpty()) Text(if(arabic) "أضف كتباً من المكتبة" else "Add books from library")
@@ -786,7 +971,14 @@ class MainActivity : ComponentActivity() {
          if(!allowed) Button(onClick={requestAccess()},modifier=Modifier.fillMaxWidth()) { Text(if(arabic) "السماح بفحص جميع الملفات" else "Allow file scanning") }
          else OutlinedButton(enabled=!busy,onClick={scan(force = true)},modifier=Modifier.fillMaxWidth()) { Text(if(arabic) "إعادة فحص الذاكرة" else "Rescan storage") }
          if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-          TextButton(onClick={zipImport.launch("application/zip")}){Text(if(arabic)"استيراد كتب من ZIP" else "Import books from ZIP")}
+          Row {
+           TextButton(onClick = { zipImport.launch("application/zip") }, modifier = Modifier.weight(1f)) {
+            Text(if (arabic) "استيراد كتب من ZIP" else "Import books from ZIP")
+           }
+           TextButton(onClick = { showTrash = true }, modifier = Modifier.weight(1f)) {
+            Text(if (arabic) "سلة المحذوفات" else "Trash")
+           }
+          }
           Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
            BookFormats.primary.forEach { extension ->
             FilterChip(
@@ -900,13 +1092,23 @@ class MainActivity : ComponentActivity() {
      }
     }
     metadataBook?.let{book->BookMetadataDialog(book,arabic){metadataBook=null}}
-    selected?.let { book -> AlertDialog(onDismissRequest={selected=null},title={Text(book.name)},text={Column {
+    selected?.let { book -> AlertDialog(
+     onDismissRequest = { selected = null },
+     title = { Text(book.name) },
+     text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
      TextButton(onClick={selected=null;selection=setOf(book.path);scope.launch{pager.animateScrollToPage(1)}}){Text(if(arabic)"تحديد" else "Select")}
      TextButton(onClick={selected=null;openReader(book)}) { Text(if(arabic) "فتح الكتاب" else "Open book") }
      TextButton(onClick={favorites=if(book.path in favorites) favorites-book.path else favorites+book.path;prefs.edit().putStringSet("favorites",favorites).apply();selected=null}) { Text(if(book.path in favorites) { if(arabic) "إزالة من المفضلة" else "Remove favorite" } else { if(arabic) "إضافة للمفضلة" else "Add favorite" }) }
      TextButton(onClick={selected=null;addToShelf=book}) { Text(if(arabic) "إضافة أو إزالة من رف" else "Manage shelves") }
      TextButton(onClick={selected=null;metadataBook=book}){Text(if(arabic)"تعديل العنوان والمؤلف والغلاف" else "Edit title, author and cover")}
      TextButton(onClick={selected=null;info=book}) { Text(if(arabic) "معلومات الملف" else "File information") }
+     TextButton(onClick = {
+      selected = null
+      selection = setOf(book.path)
+      deleteBooks = true
+     }) {
+      Text(if (arabic) "حذف الكتاب" else "Delete book")
+     }
     }},confirmButton={TextButton(onClick={selected=null}) { Text(if(arabic) "إغلاق" else "Close") }}) }
     pickerShelf?.let { shelf ->
      var chosen by remember(shelf.id){mutableStateOf(shelf.paths.toSet())}
@@ -921,14 +1123,134 @@ class MainActivity : ComponentActivity() {
      }},confirmButton={TextButton(onClick={saveShelves(shelves.map{if(it.id==shelf.id)it.copy(paths=chosen.toList()) else it});pickerShelf=null}){Text(if(arabic)"حفظ" else "Save")}},dismissButton={TextButton(onClick={pickerShelf=null}){Text(if(arabic)"إلغاء" else "Cancel")}})
     }
     if(bulkShelf) AlertDialog(onDismissRequest={bulkShelf=false},title={Text(if(arabic)"اختيار الرف" else "Choose shelf")},text={Column(Modifier.verticalScroll(rememberScrollState())){if(shelves.isEmpty())Text(if(arabic)"أنشئ رفاً أولاً" else "Create a shelf first");shelves.forEach{shelf->TextButton(onClick={saveShelves(shelves.map{if(it.id==shelf.id)it.copy(paths=(it.paths+selection).distinct()) else if(moveShelf)it.copy(paths=it.paths.filterNot{p->p in selection}) else it});selection=emptySet();bulkShelf=false}){Text(shelf.name)}}}},confirmButton={TextButton(onClick={bulkShelf=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
-    if(deleteBooks) AlertDialog(onDismissRequest={deleteBooks=false},title={Text(if(arabic)"حذف الملفات نهائياً من الجهاز؟" else "Permanently delete files from device?")},text={Text(selection.size.toString())},confirmButton={TextButton(onClick={val targets=selection.toList();deleteBooks=false;scope.launch{val deleted=withContext(Dispatchers.IO){targets.filter{try{File(it).delete()}catch(e:Exception){false}}.toSet()};favorites=favorites-deleted;prefs.edit().putStringSet("favorites",favorites).apply();saveShelves(shelves.map{it.copy(paths=it.paths.filterNot{p->p in deleted})});selection=emptySet();operationMessage=if(arabic)"تم حذف ${deleted.size} • تعذر حذف ${targets.size-deleted.size}" else "Deleted ${deleted.size} • Failed ${targets.size-deleted.size}";scan(force = true)}}){Text(if(arabic)"حذف نهائي" else "Delete permanently")}},dismissButton={TextButton(onClick={deleteBooks=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
+    if (deleteBooks) {
+     val targets = remember(selection, books) { books.filter { it.path in selection } }
+     val total = targets.fold(0L) { bytes, book ->
+      if (Long.MAX_VALUE - bytes < book.size) Long.MAX_VALUE else bytes + book.size
+     }
+     val size = android.text.format.Formatter.formatFileSize(this@MainActivity, total)
+     AlertDialog(
+      onDismissRequest = {
+       deleteBooks = false
+       confirmPermanent = false
+      },
+      title = {
+       Text(if (confirmPermanent) {
+        if (arabic) "حذف نهائي؟" else "Delete permanently?"
+       } else if (arabic) "حذف الكتب المحددة؟" else "Remove selected books?")
+      },
+      text = {
+       LazyColumn(Modifier.heightIn(max = 290.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item {
+         val summary = if (arabic) "${targets.size} كتاب • $size" else "${targets.size} books • $size"
+         Text(summary, style = MaterialTheme.typography.titleSmall)
+        }
+        items(targets, key = { it.path }) { book -> Text(displayTitle(book), maxLines = 2) }
+        item {
+         Text(if (confirmPermanent) {
+          if (arabic) "ما تقدر تستعيد الملفات بعد الحذف النهائي." else "Permanently deleted files cannot be restored."
+         } else if (arabic) "تقدر تستعيد الكتب من السلة خلال 30 يوم."
+         else "You can recover books from Trash for 30 days.")
+        }
+        if (!confirmPermanent) item {
+         TextButton(onClick = { confirmPermanent = true }) {
+          Text(if (arabic) "خيارات الحذف النهائي" else "Delete permanently instead")
+         }
+        }
+       }
+      },
+      confirmButton = {
+       TextButton(enabled = targets.isNotEmpty() && !fileActionBusy, onClick = {
+        removeBooks(targets, moveToTrash = !confirmPermanent)
+       }) {
+        Text(if (confirmPermanent) {
+         if (arabic) "حذف نهائي" else "Delete permanently"
+        } else if (arabic) "نقل للسلة" else "Move to trash")
+       }
+      },
+      dismissButton = {
+       TextButton(onClick = {
+        if (confirmPermanent) confirmPermanent = false else deleteBooks = false
+       }) { Text(if (arabic) "إلغاء" else "Cancel") }
+      }
+     )
+    }
+    if (showTrash) {
+     AlertDialog(
+      onDismissRequest = { if (!fileActionBusy) showTrash = false },
+      title = { Text(if (arabic) "سلة المحذوفات" else "Trash") },
+      text = {
+       LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (trashEntries.isEmpty()) item { Text(if (arabic) "السلة فارغة" else "Trash is empty") }
+        items(trashEntries, key = { it.id }) { item ->
+         Column {
+          Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+          Text(android.text.format.Formatter.formatFileSize(this@MainActivity, item.size))
+          Row {
+           TextButton(enabled = !fileActionBusy, onClick = { restoreTrashedBook(item) }) {
+            Text(if (arabic) "استعادة" else "Restore")
+           }
+           TextButton(enabled = !fileActionBusy, onClick = { trashDelete = item }) {
+            Text(if (arabic) "حذف نهائي" else "Delete permanently")
+           }
+          }
+          HorizontalDivider()
+         }
+        }
+       }
+      },
+      confirmButton = {
+       TextButton(enabled = !fileActionBusy, onClick = { showTrash = false }) {
+        Text(if (arabic) "إغلاق" else "Close")
+       }
+      }
+     )
+    }
+    trashDelete?.let { item ->
+     AlertDialog(
+      onDismissRequest = { trashDelete = null },
+      title = { Text(if (arabic) "حذف الكتاب نهائياً؟" else "Permanently delete this book?") },
+      text = { Text(item.name) },
+      confirmButton = {
+       TextButton(onClick = { deleteTrashedBook(item) }) {
+        Text(if (arabic) "حذف نهائي" else "Delete permanently")
+       }
+      },
+      dismissButton = {
+       TextButton(onClick = { trashDelete = null }) { Text(if (arabic) "إلغاء" else "Cancel") }
+      }
+     )
+    }
     if(operationMessage.isNotEmpty()) AlertDialog(onDismissRequest={operationMessage=""},text={Text(operationMessage)},confirmButton={TextButton(onClick={operationMessage=""}){Text("OK")}})
     addToShelf?.let { book -> AlertDialog(onDismissRequest={addToShelf=null},title={Text(if(arabic) "اختيار الرفوف" else "Choose shelves")},text={Column(Modifier.verticalScroll(rememberScrollState())) {
      shelves.forEach { shelf -> Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked=book.path in shelf.paths,onCheckedChange={ checked -> saveShelves(shelves.map { if(it.id==shelf.id) it.copy(paths=if(checked) (it.paths+book.path).distinct() else it.paths-book.path) else it }) });Text(shelf.name) } }
      if(shelves.isEmpty()) Text(if(arabic) "أنشئ رفاً أولاً" else "Create a shelf first")
     }},confirmButton={TextButton(onClick={addToShelf=null}){Text(if(arabic) "تم" else "Done")}}) }
     editShelf?.let { shelf -> AlertDialog(onDismissRequest={editShelf=null},title={Text(if(arabic) "اسم الرف" else "Shelf name")},text={OutlinedTextField(shelfName,{shelfName=it},singleLine=true)},confirmButton={TextButton(enabled=shelfName.isNotBlank(),onClick={val updated=shelf.copy(name=shelfName.trim());saveShelves(if(shelves.any { it.id==shelf.id }) shelves.map { if(it.id==shelf.id) updated else it } else shelves+updated);editShelf=null}){Text(if(arabic) "حفظ" else "Save")}}) }
-    removeShelf?.let { shelf -> AlertDialog(onDismissRequest={removeShelf=null},title={Text(if(arabic) "حذف الرف فقط؟" else "Delete shelf only?")},confirmButton={TextButton(onClick={saveShelves(shelves.filterNot { it.id==shelf.id });removeShelf=null}){Text(if(arabic) "حذف" else "Delete")}},dismissButton={TextButton(onClick={removeShelf=null}){Text(if(arabic) "إلغاء" else "Cancel")}}) }
+    removeShelf?.let { shelf ->
+     AlertDialog(
+      onDismissRequest = { removeShelf = null },
+      title = { Text(if (arabic) "حذف الرف فقط؟" else "Delete shelf only?") },
+      confirmButton = {
+       TextButton(onClick = {
+        removeShelf = null
+        scope.launch {
+         try {
+          withContext(Dispatchers.IO) { LibraryMetadata.removeShelf(prefs, shelf.id) }
+          reloadLibraryMetadata()
+         } catch (e: kotlinx.coroutines.CancellationException) {
+          throw e
+         } catch (e: Exception) {
+          reportFileError("Could not remove shelf data", e)
+         }
+        }
+       }) { Text(if (arabic) "حذف" else "Delete") }
+      },
+      dismissButton = {
+       TextButton(onClick = { removeShelf = null }) { Text(if (arabic) "إلغاء" else "Cancel") }
+      }
+     )
+    }
     info?.let { book -> AlertDialog(onDismissRequest={info=null},title={Text(book.name)},text={Text(book.path+"\n"+android.text.format.Formatter.formatFileSize(this@MainActivity,book.size))},confirmButton={TextButton(onClick={info=null}){Text("OK")}}) }
     }
    }

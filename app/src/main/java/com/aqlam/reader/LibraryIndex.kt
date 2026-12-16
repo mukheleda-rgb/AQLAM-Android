@@ -128,6 +128,17 @@ internal abstract class LibraryIndex : RoomDatabase() {
         }
     }
 
+    suspend fun removePaths(paths: Set<String>) {
+        if (paths.isEmpty()) return
+        withTransaction {
+            val dao = dao()
+            paths.forEach { path ->
+                dao.rowId(path)?.let { dao.removeTerms(it) }
+                dao.remove(path)
+            }
+        }
+    }
+
     fun observePending(localRoot: String? = null): Flow<Int> =
         dao().observePending(LIBRARY_INDEX_VERSION, localRoot?.trimEnd(File.separatorChar)?.plus(File.separator))
 

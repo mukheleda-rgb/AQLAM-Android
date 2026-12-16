@@ -29,16 +29,23 @@ import java.io.File
 import java.util.zip.ZipFile
 internal class BookDownloads(private val context:Context,private val library:File){
  private val prefs=context.getSharedPreferences("downloads",Context.MODE_PRIVATE)
- private val manager=context.getSystemService(DownloadManager::class.java)
+ // New downloads are WorkManager only. Initialize the old service only if an old row is accessed.
+ private val manager by lazy { context.getSystemService(DownloadManager::class.java) }
+ private fun legacyIds(): List<Long> = prefs.all.keys.mapNotNull(String::toLongOrNull)
+  .filter { it > 0L }.sortedDescending()
+
  internal val resumable=ResumableDownloads(context)
  data class RowData(val id:Long,val title:String,val url:String,val status:Int,val progress:Float,val imported:Boolean)
  fun enqueue(title:String,url:String):Long=resumable.enqueue(title,url)
  private fun record(id:Long)=JSONObject(prefs.getString(id.toString(),"{}")?:"{}")
- fun rows():List<RowData> = prefs.all.keys.mapNotNull{it.toLongOrNull()}.sortedDescending().mapNotNull{id->try{
+ fun rows():List<RowData> = legacyIds().mapNotNull{id->try{
   val o=record(id);var state=DownloadManager.STATUS_FAILED;var progress=-1f
   manager.query(DownloadManager.Query().setFilterById(id)).use{c->if(c.moveToFirst()){state=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));val total=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));val got=c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));if(total>0)progress=(got.toFloat()/total).coerceIn(0f,1f)}}
   RowData(id,o.optString("title"),o.optString("url"),state,progress,o.optBoolean("imported"))
- }catch(e:Exception){null}}
+ } catch (e: Exception) {
+  Log.w("AqlamDownloads", "Could not read a legacy download row", e)
+  null
+ }}
  fun cancel(id:Long){manager.remove(id);prefs.edit().remove(id.toString()).apply()}
 
  private fun legacyCollectionSignals():Flow<Unit> = callbackFlow {
@@ -65,7 +72,12 @@ internal class BookDownloads(private val context:Context,private val library:Fil
  }
 
  @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
- fun collectionSignals():Flow<Unit> = merge(legacyCollectionSignals(),resumable.completionSignals()).conflate()
+ fun collectionSignals(): Flow<Unit> {
+  val current = resumable.completionSignals()
+  if (legacyIds().isEmpty()) return current.conflate()
+  // Only upgraded installs with stored DownloadManager jobs need the compatibility receiver.
+  return merge(legacyCollectionSignals(), current).conflate()
+ }
 
  // DownloadManager itself does not publish progress updates. Poll only its legacy rows,
  // only while the open panel collects this flow and at least one legacy job is active.
@@ -111,14 +123,14 @@ internal class BookDownloads(private val context:Context,private val library:Fil
    val status=when(task.state){"paused"->if(arabic)"متوقف مؤقتاً" else "Paused";"done"->if(arabic)"في المكتبة" else "In library";"failed"->if(arabic)"فشل • أعد المحاولة" else "Failed • Retry";"running"->if(arabic)"جارٍ التحميل" else "Downloading";else->if(arabic)"بانتظار الاتصال أو التشغيل" else "Queued"}
    Text(status+" • "+android.text.format.Formatter.formatFileSize(downloads.resumable.context,task.bytes))
    if(task.total>0){val progress=(task.bytes.toFloat()/task.total).coerceIn(0f,1f);LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth());Text((progress*100).toInt().toString()+"%")}else if(task.state=="running")LinearProgressIndicator(Modifier.fillMaxWidth())
-   Row{if(task.state in setOf("queued","running"))TextButton(onClick={downloads.resumable.pause(task.id)}){Text(if(arabic)"إيقاف مؤقت" else "Pause")};if(task.state in setOf("paused","failed"))TextButton(onClick={try{downloads.resumable.resume(task.id)}catch(e:Exception){message=if(arabic)"تعذر الاستئناف" else "Resume failed"}}){Text(if(arabic)"استئناف" else "Resume")};TextButton(onClick={downloads.resumable.remove(task.id)}){Text(if(arabic)"إزالة" else "Remove")}}
+   Row{if(task.state in setOf("queued","running"))TextButton(onClick={downloads.resumable.pause(task.id)}){Text(if(arabic)"إيقاف مؤقت" else "Pause")};if(task.state in setOf("paused","failed"))TextButton(onClick={try{downloads.resumable.resume(task.id)}catch(e:Exception){Log.w("AqlamDownloads", "Could not resume download", e);message=if(arabic)"تعذر الاستئناف" else "Resume failed"}}){Text(if(arabic)"استئناف" else "Resume")};TextButton(onClick={downloads.resumable.remove(task.id)}){Text(if(arabic)"إزالة" else "Remove")}}
    HorizontalDivider()
   }}
   items(rows.size){i->val row=rows[i];Column(Modifier.fillMaxWidth().padding(5.dp)){
    Text(row.title,maxLines=2)
    Text(when{row.imported->if(arabic)"في المكتبة" else "In library";row.status==DownloadManager.STATUS_SUCCESSFUL->if(arabic)"بانتظار الاستيراد" else "Waiting for import";row.status==DownloadManager.STATUS_FAILED->if(arabic)"فشل" else "Failed";row.status==DownloadManager.STATUS_PAUSED->if(arabic)"انتظار الشبكة" else "Waiting for network";else->if(arabic)"جارٍ التنزيل" else "Downloading"})
    if(row.progress>=0f)LinearProgressIndicator(progress={row.progress},modifier=Modifier.fillMaxWidth())else if(row.status==DownloadManager.STATUS_RUNNING)LinearProgressIndicator()
-   Row{TextButton(onClick={downloads.cancel(row.id);rows=rows.filterNot{it.id==row.id}}){Text(if(arabic)"إزالة" else "Remove")};if(row.status==DownloadManager.STATUS_FAILED)TextButton(onClick={try{downloads.enqueue(row.title,row.url);downloads.cancel(row.id);rows=rows.filterNot{it.id==row.id}}catch(e:Exception){}}){Text(if(arabic)"إعادة المحاولة" else "Retry")}}
+   Row{TextButton(onClick={downloads.cancel(row.id);rows=rows.filterNot{it.id==row.id}}){Text(if(arabic)"إزالة" else "Remove")};if(row.status==DownloadManager.STATUS_FAILED)TextButton(onClick={try{downloads.enqueue(row.title,row.url);downloads.cancel(row.id);rows=rows.filterNot{it.id==row.id}}catch(e:Exception){Log.w("AqlamDownloads", "Could not retry legacy download", e)}}){Text(if(arabic)"إعادة المحاولة" else "Retry")}}
    HorizontalDivider()
   }}
  }},confirmButton={TextButton(onClick={open=false}){Text(if(arabic)"إغلاق" else "Close")}})
