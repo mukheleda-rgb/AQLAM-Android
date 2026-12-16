@@ -69,7 +69,12 @@ internal object EpubPackage{
     }
    }
    spine.mapNotNull { manifest[it] }.ifEmpty { manifest.values.toList() }
-  } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+  } catch (e: CancellationException) {
+   throw e
+  } catch (e: Exception) {
+   android.util.Log.w("AQLAM", "Could not load EPUB package order", e)
+   emptyList()
+  }
   if (ordered.isNotEmpty()) return ordered.filter { zip.getEntry(it)?.isDirectory == false }.take(1000)
   val context = coroutineContext
   return zip.entries().asSequence().filter {
@@ -89,11 +94,21 @@ internal object EpubPackage{
       val match = chapterTitle.find(sample)?.groupValues?.get(1).orEmpty()
       android.text.Html.fromHtml(match, 0).toString().replace("\uFFFC", "").trim().take(140)
      }
-    } catch (e: CancellationException) { throw e } catch (_: Exception) { "" }
+    } catch (e: CancellationException) {
+     throw e
+    } catch (e: Exception) {
+     android.util.Log.w("AQLAM", "Could not read EPUB chapter title", e)
+     ""
+    }
     Chapter(name, title.ifBlank { "Chapter " + (i + 1) })
    }
   }
- } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+ } catch (e: CancellationException) {
+  throw e
+ } catch (e: Exception) {
+  android.util.Log.w("AQLAM", "Could not read EPUB chapter list", e)
+  emptyList()
+ }
  private val chapterTitle = Regex("<(?:h[1-6]|title)\\b[^>]{0,2048}>([^<]{0,2000})</(?:h[1-6]|title)>", RegexOption.IGNORE_CASE)
  fun response(file:String,url:Uri):WebResourceResponse{
   fun denied()=WebResourceResponse("text/plain","UTF-8",ByteArrayInputStream(ByteArray(0)))

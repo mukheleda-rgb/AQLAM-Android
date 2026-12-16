@@ -1471,13 +1471,24 @@ class MainActivity : ComponentActivity() {
    val ext=book.name.substringAfterLast('.').lowercase()
    if(ext=="pdf"){if(Build.VERSION.SDK_INT>=35 && ReaderExtras.pdfMatches(book.path,query,true).isNotEmpty())matches.add(book.path);continue}
    if(ext in setOf("cbz","cbr")||BookFormats.normalize(ext) in BookFormats.pending)continue
+   if (ext == "epub") {
+    try {
+     if (LargeText.readEpub(File(book.path)).text.contains(query, ignoreCase = true)) {
+      matches.add(book.path)
+     }
+    } catch (error: kotlinx.coroutines.CancellationException) {
+     throw error
+    } catch (error: Exception) {
+     android.util.Log.w("AQLAM", "Could not search the EPUB spine", error)
+    }
+    // Earlier cache entries may have indexed navigation files or ZIP entry order.
+    continue
+   }
    val cached=try{libraryIndex.cached(book.path,book.modified,book.size)}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){null}
    if(cached!=null && cached.contains(query,true)){matches.add(book.path);continue}
    if(cached==null){try{val sample=readSample(book);libraryIndex.saveContent(book.path,book.modified,book.size,sample);if(sample.contains(query,true)){matches.add(book.path);continue}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){}}
    val found=try{
-    if (ext == "epub") {
-     LargeText.readEpub(File(book.path)).text.contains(query, ignoreCase = true)
-    } else if (ext in ExtraBooks.extensions) {
+    if (ext in ExtraBooks.extensions) {
      ExtraBooks.read(File(book.path), 1_000_000).contains(query, ignoreCase = true)
     }
     else File(book.path).bufferedReader().use{reader->val buf=CharArray(16384);var tail="";var hit=false;while(!hit){coroutineContext.ensureActive();val n=reader.read(buf);if(n<0)break;val part=tail+String(buf,0,n);hit=part.contains(query,true);tail=part.takeLast((query.length-1).coerceAtLeast(0))};hit}
