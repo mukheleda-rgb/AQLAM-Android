@@ -27,7 +27,17 @@ adb uninstall "$pkg" >/dev/null 2>&1 || true
 adb install "$tmp/old.apk"
 adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow
 adb shell mkdir -p /sdcard/Download
-printf '%s\n' 'القُرْآنُ والكِتابُ AQLAMMIGRATIONSYNTHETIC' > "$tmp/AqlamPerformanceMigration.txt"
+python3 - "$tmp/AqlamPerformanceMigration.txt" <<'PYBOOK'
+import sys
+from pathlib import Path
+
+text = ["القُرْآنُ والكِتابُ AQLAMMIGRATIONSYNTHETIC"]
+text.extend(
+    f"QA_LAYOUT_PAGE {index:03d} Reading a paragraph in the AQLAM text layout fixture."
+    for index in range(230)
+)
+Path(sys.argv[1]).write_text("\n\n".join(text), encoding="utf-8")
+PYBOOK
 adb push "$tmp/AqlamPerformanceMigration.txt" /sdcard/Download/AqlamPerformanceMigration.txt
 adb shell am start -W -n "$pkg/.MainActivity"
 python3 "$dir/assert_db.py" 1

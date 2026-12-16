@@ -9,21 +9,27 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'adb shell wm size reset; rm -rf "$tmp"' EXIT
 pkg=com.aqlam.reader
-python3 - "$tmp/AqlamLayoutFixture.txt" <<'PY'
-import sys
-from pathlib import Path
-paragraphs = [f"QA_LAYOUT_PAGE {i:03d} Reading a paragraph in the AQLAM text layout fixture."
-              for i in range(230)]
-Path(sys.argv[1]).write_text("\n\n".join(paragraphs), encoding="utf-8")
-PY
+# Reuse the synthetic TXT already proven to exist in the real library Room index.
+# Its resolved path comes from the app, never from assumptions about Android aliases.
 adb shell am force-stop "$pkg"
-# Use a private, synthetic book and the same reader entry point as the app widget.
-relative_book=files/books/AqlamLayoutFixture.txt
-private_root="$(adb shell run-as "$pkg" pwd -P | tr -d '\r')"
-test -n "$private_root"
-real_book="$private_root/$relative_book"
-adb shell -T run-as "$pkg" sh -c "'mkdir -p files/books; cat > $relative_book'" < "$tmp/AqlamLayoutFixture.txt"
-adb shell run-as "$pkg" test -s "$relative_book"
+for suffix in "" "-wal"; do
+  adb exec-out run-as "$pkg" cat "databases/aqlam-index.db$suffix" > "$tmp/aqlam-index.db$suffix" || true
+done
+real_book="$(python3 - "$tmp/aqlam-index.db" <<'PYBOOK'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as database:
+    row = database.execute(
+        "SELECT path FROM books WHERE title = ?", ("AqlamPerformanceMigration.txt",)
+    ).fetchone()
+    if row is None:
+        raise SystemExit("The verified Room fixture was not available")
+    print(row[0])
+PYBOOK
+)"
+test -n "$real_book"
+printf 'Opening verified text fixture: %s\n' "$real_book"
 cat <<XML | adb shell -T run-as "$pkg" sh -c "'mkdir -p shared_prefs; cat > shared_prefs/reading.xml'"
 <?xml version="1.0" encoding="utf-8" standalone="yes" ?>
 <map>
