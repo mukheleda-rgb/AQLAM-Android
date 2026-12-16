@@ -32,3 +32,12 @@
 -dontwarn org.slf4j.**
 -dontwarn com.github.junrar.**
 -keep class com.github.junrar.** { *; }
+
+# Room resolves its generated implementation from the database class at runtime.
+-keepnames class com.aqlam.reader.LibraryIndex
+-keep class com.aqlam.reader.LibraryIndex_Impl { public <init>(); }
+
+# Preserve only the constructors/names of ML Kit component registrars discovered at runtime.
+-keep class com.google.mlkit.** implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}

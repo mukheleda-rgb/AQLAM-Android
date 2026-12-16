@@ -1,0 +1,35 @@
+# Gradle and Android Studio local caches / build output
+.gradle/
+.kotlin/
+**/build/
+out/
+captures/
+.externalNativeBuild/
+.cxx/
+.idea/
+*.iml
+local.properties
+sdk/
+*.apk
+*.aab
+*.log
+*.hprof
+
+# Local SDK / signing configuration and other developer-only secrets
+keystore.properties
+signing.properties
+secrets.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+.env
+.env.*
+!.env.example
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# The official wrapper is required for portable builds.
+!gradle/wrapper/gradle-wrapper.jar
