@@ -17,11 +17,6 @@ internal object BackupRestore {
     fun read(input: InputStream): Payload =
         parse(StageOneLogic.strictUtf8(StageOneLogic.readBytes(input, StageOneLogic.BACKUP_LIMIT)))
 
-    private fun strings(array: JSONArray): List<String> =
-        (0 until array.length()).map { index ->
-            (array.get(index) as? String ?: error("Expected string")).also { require(it.isNotBlank()) }
-        }
-
     private fun preferences(obj: JSONObject?): Map<String, Any> {
         if (obj == null) return emptyMap()
         return obj.keys().asSequence().associateWith { key ->
@@ -40,14 +35,14 @@ internal object BackupRestore {
                     }
                     "f" -> (value as? Number)?.toFloat()?.also { require(it.isFinite()) }
                         ?: error("Expected float")
-                    "set" -> strings(value as? JSONArray ?: error("Expected array")).toSet()
+                    "set" -> BackupPreferenceSchema.strings(value as? JSONArray ?: error("Expected array")).toSet()
                     else -> error("Unknown preference type")
                 }
             } else {
                 when (raw) {
                     is String, is Boolean, is Int, is Long -> raw
                     is Number -> raw.toFloat().also { require(it.isFinite()) }
-                    is JSONArray -> strings(raw).toSet()
+                    is JSONArray -> BackupPreferenceSchema.strings(raw).toSet()
                     else -> error("Unsupported preference")
                 }
             }
@@ -60,37 +55,22 @@ internal object BackupRestore {
         require(tokener.nextClean() == 0.toChar())
         require(root.get("version") == 1)
         val shelves = root.getJSONArray("shelves")
-        val ids = mutableSetOf<String>()
-        for (index in 0 until shelves.length()) {
-            val shelf = shelves.getJSONObject(index)
-            val id = shelf.get("id") as? String ?: error("Expected shelf ID")
-            val name = shelf.get("name") as? String ?: error("Expected shelf name")
-            require(id.isNotBlank() && name.isNotBlank() && ids.add(id))
-            strings(shelf.getJSONArray("paths"))
-        }
-        val favorites = strings(root.getJSONArray("favorites")).toSet()
-        val recent = strings(root.getJSONArray("recent"))
+        BackupPreferenceSchema.shelves(shelves)
+        val favorites = BackupPreferenceSchema.strings(root.getJSONArray("favorites")).toSet()
+        val recent = BackupPreferenceSchema.strings(root.getJSONArray("recent"))
         val pin = if (root.has("favoriteShelf")) {
             root.get("favoriteShelf") as? String ?: error("Expected shelf ID")
         } else ""
         fun section(key: String) = if (root.has(key)) root.getJSONObject(key) else null
-        val reading = preferences(section("reading"))
+        val reading = BackupPreferenceSchema.reading(preferences(section("reading")))
         val statistics = preferences(section("statistics"))
-        val settings = preferences(section("settings")) + mapOf(
+        BackupPreferenceSchema.statistics(statistics)
+        val settings = BackupPreferenceSchema.settings(preferences(section("settings"))) + mapOf(
             "shelves" to shelves.toString(),
             "favorites" to favorites,
             "recent" to JSONArray(recent).toString(),
             "favoriteShelf" to pin
         )
-        statistics.forEach { (key, value) ->
-            when (key) {
-                "reminder" -> require(value is Boolean)
-                "goal" -> require(value is Int && value in 5..120)
-                "reminderHour" -> require(value is Int && value in 0..23)
-                "reminderMinute" -> require(value is Int && value in 0..59)
-                else -> require(value is Int && value >= 0)
-            }
-        }
         return Payload(reading, statistics, settings)
     }
 
@@ -107,6 +87,7 @@ internal object BackupRestore {
         }
     }
 
+    @Synchronized
     fun apply(
         payload: Payload,
         reading: SharedPreferences,

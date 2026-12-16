@@ -1,8 +1,9 @@
 package com.aqlam.reader
 
+import android.content.SharedPreferences
 import java.io.ByteArrayInputStream
+import java.lang.reflect.Proxy
 import java.io.File
-import java.io.InputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -98,5 +99,73 @@ class StageOneTest {
         } catch (_: IllegalStateException) {
             // Expected.
         }
+    }
+
+    private fun backup(settings: String = "{}", reading: String = "{}"): String =
+        """{"version":1,"shelves":[],"favorites":[],"recent":[],"settings":$settings,"reading":$reading}"""
+
+    @Test
+    fun rejectsWrongSettingsTypeEvenOnCleanInstall() {
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupRestore.parse(backup("""{"theme":{"type":"s","value":"blue"}}"""))
+        }
+    }
+
+    @Test
+    fun rejectsBrokenNestedReadingAndOrder() {
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupRestore.parse(backup(reading = """{"marks:/book":"[\"5:0.5:9\"]"}"""))
+        }
+        assertThrows(IllegalStateException::class.java) {
+            BackupRestore.parse(backup("""{"homeOrder":"[7]"}"""))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupRestore.parse(backup(reading = """{"effect":99}"""))
+        }
+    }
+
+    @Test
+    fun acceptsLegacyAndTypedBackupWithoutChangingAnnotationValues() {
+        val payload = BackupRestore.parse(
+            backup(
+                settings = """{"bgDim":1,"fontChoice":{"type":"i","value":5},"shelfOrder":"[\"shelf1\"]"}""",
+                reading = """{"/book":3,"marks:/book":"[\"5:0.5\",\"5:0.7:2\"]",
+                    "markColor":1,"note:/book:3":"ملاحظة"}""".trimIndent()
+            )
+        )
+        assertEquals(1f, payload.settings["bgDim"])
+        assertEquals(5, payload.settings["fontChoice"])
+        assertEquals("[\"shelf1\"]", payload.settings["shelfOrder"])
+        assertEquals(3, payload.reading["/book"])
+        assertEquals("[\"5:0.5\",\"5:0.7:2\"]", payload.reading["marks:/book"])
+        assertEquals("ملاحظة", payload.reading["note:/book:3"])
+    }
+
+    @Test
+    fun validatesAllPreferenceStoresBeforeFirstWrite() {
+        var writes = 0
+        fun preferences(values: Map<String, Any>): SharedPreferences {
+            val type = SharedPreferences::class.java
+            return type.cast(Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, _ ->
+                when (method.name) {
+                    "getAll" -> values
+                    "edit" -> {
+                        writes++
+                        error("Unexpected write")
+                    }
+                    else -> error("Unexpected call: ${method.name}")
+                }
+            })
+        }
+        val payload = BackupRestore.parse(backup("""{"legacy":"text"}""", """{"/book":3}"""))
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupRestore.apply(
+                payload,
+                preferences(mapOf("/book" to 1)),
+                preferences(emptyMap()),
+                preferences(mapOf("legacy" to false))
+            )
+        }
+        assertEquals(0, writes)
     }
 }

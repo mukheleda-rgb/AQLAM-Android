@@ -7,7 +7,13 @@ plugins {
 android {
  namespace = "com.aqlam.reader"
  compileSdk = 35
- defaultConfig { applicationId = "com.aqlam.reader"; minSdk = 26; targetSdk = 35; versionCode = 37; versionName = "1.0.0-rc3" }
+ defaultConfig {
+  applicationId = "com.aqlam.reader"
+  minSdk = 26
+  targetSdk = 35
+  versionCode = 38
+  versionName = "1.0.0-rc4"
+ }
  buildFeatures { compose = true }
  packaging { resources { excludes += setOf("META-INF/DEPENDENCIES","META-INF/LICENSE","META-INF/LICENSE.txt","META-INF/NOTICE","META-INF/NOTICE.txt","META-INF/INDEX.LIST","META-INF/versions/9/module-info.class") } }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

@@ -212,42 +212,76 @@ class MainActivity : ComponentActivity() {
     archiveBusy=true
     try{withContext(Dispatchers.IO){contentResolver.openInputStream(uri)?.use{FullBackup.restore(this@MainActivity,it)}?:error("Input unavailable")};ReadingWidget.refresh(this@MainActivity);ReadingReminder.schedule(this@MainActivity);recreate()}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){operationMessage=if(arabic)"تعذرت الاستعادة" else "Restore failed"}finally{archiveBusy=false}
    }}){Text(if(arabic)"استعادة" else "Restore")}},dismissButton={TextButton(onClick={archiveUri=null}){Text(if(arabic)"إلغاء" else "Cancel")}})
-   val restorePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{
-    restoreData = withContext(Dispatchers.IO) {
-     try {
-      contentResolver.openInputStream(uri)?.use { BackupRestore.read(it) }
-     } catch (e: kotlinx.coroutines.CancellationException) {
-      throw e
-     } catch (e: Exception) {
-      android.util.Log.w("AQLAM", "Invalid backup", e)
-      null
+   val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri != null) scope.launch {
+     restoreData = withContext(Dispatchers.IO) {
+      try {
+       val input = contentResolver.openInputStream(uri) ?: error("Backup input unavailable")
+       input.use { BackupRestore.read(it) }
+      } catch (e: kotlinx.coroutines.CancellationException) {
+       throw e
+      } catch (e: Exception) {
+       android.util.Log.w("AQLAM", "Invalid backup", e)
+       null
+      }
+     }
+     if (restoreData == null) {
+      operationMessage = if (arabic) "تعذر قراءة النسخة" else "Cannot read backup"
      }
     }
-    if(restoreData==null)operationMessage=if(arabic)"تعذر قراءة النسخة" else "Cannot read backup"
-   }}
-   if(restoreData!=null)AlertDialog(onDismissRequest={restoreData=null},title={Text(if(arabic)"استعادة الرفوف والمفضلات؟" else "Restore shelves and favorites?")},text={Text(if(arabic)"سيتم استبدال بيانات الرفوف والمفضلات الحالية، دون حذف ملفات الكتب." else "Current shelf and favorite metadata will be replaced. Book files are not deleted.")},confirmButton={TextButton(onClick={
-    val payload = restoreData!!
-    restoreData = null
-    try {
-     BackupRestore.apply(
-      payload,
-      getSharedPreferences("reading", MODE_PRIVATE),
-      getSharedPreferences("reading_stats", MODE_PRIVATE),
-      prefs
-     )
-     shelves = loadShelves(prefs.getString("shelves", "[]") ?: "[]")
-     favorites = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
-     recent = loadPaths(prefs.getString("recent", "[]") ?: "[]")
-     favoriteShelf = prefs.getString("favoriteShelf", "") ?: ""
-     ReadingWidget.refresh(this@MainActivity)
-     ReadingReminder.schedule(this@MainActivity)
-     operationMessage = if (arabic) "تمت الاستعادة؛ أعد فتح التطبيق لتحديث المظهر"
-      else "Restored; reopen app to update appearance"
-    } catch (e: Exception) {
-     android.util.Log.w("AQLAM", "Restore failed", e)
-     operationMessage = if (arabic) "نسخة غير صالحة" else "Invalid backup"
-    }
-   }){Text(if(arabic)"استعادة" else "Restore")}},dismissButton={TextButton(onClick={restoreData=null}){Text(if(arabic)"إلغاء" else "Cancel")}})
+   }
+   restoreData?.let { payload ->
+    AlertDialog(
+     onDismissRequest = { restoreData = null },
+     title = { Text(if (arabic) "استعادة بيانات أقلام؟" else "Restore AQLAM data?") },
+     text = {
+      Text(
+       if (arabic) "تستبدل النسخة الرفوف والمفضلة والسجل والبيانات المحفوظة فيها. لا تُحذف ملفات الكتب."
+       else "Shelves, favorites, history and other included data will be replaced. Book files are not deleted."
+      )
+     },
+     confirmButton = {
+      TextButton(onClick = {
+       restoreData = null
+       scope.launch {
+        val restored = try {
+         withContext(Dispatchers.IO) {
+          BackupRestore.apply(
+           payload,
+           getSharedPreferences("reading", MODE_PRIVATE),
+           getSharedPreferences("reading_stats", MODE_PRIVATE),
+           prefs
+          )
+         }
+         true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+         throw e
+        } catch (e: Exception) {
+         android.util.Log.w("AQLAM", "Restore failed", e)
+         false
+        }
+        if (!restored) {
+         operationMessage = if (arabic) "تعذرت الاستعادة" else "Restore failed"
+         return@launch
+        }
+        shelves = loadShelves(prefs.getString("shelves", "[]") ?: "[]")
+        favorites = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
+        recent = loadPaths(prefs.getString("recent", "[]") ?: "[]")
+        favoriteShelf = prefs.getString("favoriteShelf", "") ?: ""
+        try {
+         ReadingWidget.refresh(this@MainActivity)
+         ReadingReminder.schedule(this@MainActivity)
+        } catch (e: Exception) {
+         android.util.Log.w("AQLAM", "Cannot refresh reading widgets after restore", e)
+        }
+        operationMessage = if (arabic) "تمت الاستعادة؛ أعد فتح التطبيق لتحديث المظهر"
+         else "Restored; reopen app to update appearance"
+       }
+      }) { Text(if (arabic) "استعادة" else "Restore") }
+     },
+     dismissButton = { TextButton(onClick = { restoreData = null }) { Text(if (arabic) "إلغاء" else "Cancel") } }
+    )
+   }
    var addToShelf by remember { mutableStateOf<BookEntry?>(null) }
    var editShelf by remember { mutableStateOf<Shelf?>(null) }
    var shelfName by remember { mutableStateOf("") }
