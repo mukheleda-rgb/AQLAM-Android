@@ -78,6 +78,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -97,6 +98,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
  private var customFamily by mutableStateOf<androidx.compose.ui.text.font.FontFamily?>(null)
@@ -118,6 +120,21 @@ class MainActivity : ComponentActivity() {
   }catch(e:Exception){null}finally{temp.delete()}
  }
  private val libraryIndex by lazy{LibraryIndex.open(this)}
+ private val localErrors by lazy { AqlamErrorLog(applicationContext) }
+ private data class ReaderRequest(val serial: Long, val path: String)
+ private var readerRequestSerial = 0L
+ private val readerRequests = MutableStateFlow<ReaderRequest?>(null)
+
+ private fun acceptReaderIntent(intent: Intent?) {
+  val path = ReaderLaunchPolicy.requestedPath(intent) ?: return
+  readerRequests.value = ReaderRequest(++readerRequestSerial, path)
+ }
+
+ override fun onNewIntent(intent: Intent) {
+  super.onNewIntent(intent)
+  setIntent(intent)
+  acceptReaderIntent(intent)
+ }
  private var metadataRevision by mutableIntStateOf(0)
  private var bookLabels by mutableStateOf(BookLabels())
  private lateinit var metadataPrefs: SharedPreferences
@@ -144,6 +161,7 @@ class MainActivity : ComponentActivity() {
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
   enableEdgeToEdge()
+  if (savedInstanceState == null) acceptReaderIntent(intent)
   customFamily=loadCustomFont()
   val prefs = getSharedPreferences("mira", MODE_PRIVATE)
   metadataPrefs = prefs
@@ -155,6 +173,7 @@ class MainActivity : ComponentActivity() {
   val reading = getSharedPreferences("reading", MODE_PRIVATE)
   val bookIdentity = BookIdentityRegistry(this)
   val trash = BookTrash(this, library)
+  val safLibrary = SafLibrary(this, library)
   BookTrashCleanupWorker.enqueue(this)
   setContent {
    var arabic by remember { mutableStateOf(prefs.getBoolean("arabic", true)) }
@@ -168,7 +187,15 @@ class MainActivity : ComponentActivity() {
    val scope = rememberCoroutineScope()
    var books by remember { mutableStateOf(emptyList<BookEntry>()) }
    var busy by remember { mutableStateOf(false) }
-   var allowed by remember { mutableStateOf(hasFileAccess()) }
+   // Preserve an existing granted legacy setup, but prefer selected folders on a fresh install.
+   var legacyStorage by remember {
+    mutableStateOf((prefs.all["legacyStorageEnabled"] as? Boolean) ?: hasFileAccess())
+   }
+   var allowed by remember { mutableStateOf(legacyStorage && hasFileAccess()) }
+   var libraryReady by remember { mutableStateOf(false) }
+   var safFolders by remember { mutableStateOf(emptyList<SafFolder>()) }
+   var safResult by remember { mutableStateOf<SafSyncResult?>(null) }
+   var operationMessage by remember { mutableStateOf("") }
    var sort by remember { mutableIntStateOf(prefs.getInt("sort",0).coerceIn(0,2)) }
    var descending by remember { mutableStateOf(prefs.getBoolean("descending",false)) }
    var shelves by remember { mutableStateOf(loadShelves(prefs.getString("shelves", "[]") ?: "[]")) }
@@ -201,7 +228,7 @@ class MainActivity : ComponentActivity() {
    var lastScanStarted by remember { mutableStateOf<Long?>(null) }
    var foreground by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
    fun scan(force: Boolean = false) {
-    val access = hasFileAccess()
+    val access = legacyStorage && hasFileAccess()
     val permissionChanged = allowed != access
     val requested = force || permissionChanged
     val now = SystemClock.elapsedRealtime()
@@ -215,14 +242,26 @@ class MainActivity : ComponentActivity() {
      busy = true
      try {
       val found = withContext(Dispatchers.IO) {
+       val linked = try {
+        safLibrary.sync(force = requested)
+       } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+       } catch (e: Exception) {
+        localErrors.record(AqlamErrorEvent.IMPORT, e)
+        null
+       }
        val entries = scanner.scan(scanRoots(library, access), requested) { extension ->
         BookFormats.normalize(extension) in BookFormats.all
        }.map { BookEntry(it.path, it.name, it.size, it.modified) }
        val links = try {
-        val protected = trash.list().map(BookTrashEntry::originalPath).toSet()
+        val privatePrefix = library.canonicalPath + File.separator
+        val olderSharedPaths = if (access) emptySet() else {
+         bookIdentity.exportIdentityMap().keys.filterNot { it.startsWith(privatePrefix) }.toSet()
+        }
+        val protected = trash.list().map(BookTrashEntry::originalPath).toSet() + olderSharedPaths
         bookIdentity.reconcile(
          entries.map { BookIdentityCandidate(it.path, it.size, it.modified) },
-         mayRelink = access,
+         mayRelink = true,
          priorityPaths = LibraryMetadata.referencedPaths(prefs, reading),
          protectedPaths = protected
         ).also { paths ->
@@ -248,11 +287,14 @@ class MainActivity : ComponentActivity() {
         throw e
        } catch (e: Exception) {
         android.util.Log.w("AQLAM", "Could not refresh the local search index", e)
+        localErrors.record(AqlamErrorEvent.LIBRARY_INDEX, e)
        }
-       entries to links
+       Triple(entries, links, linked)
       }
       if (generation == scanGeneration) {
        books = found.first
+       libraryReady = true
+       safResult = found.third
        if (found.second.isNotEmpty()) {
         selection = selection.map { found.second[it] ?: it }.toSet()
         reloadLibraryMetadata()
@@ -263,6 +305,7 @@ class MainActivity : ComponentActivity() {
       throw e
      } catch (e: Exception) {
       android.util.Log.w("AQLAM", "Library scan did not finish", e)
+      scope.launch(Dispatchers.IO) { localErrors.record(AqlamErrorEvent.SCAN, e) }
      } finally {
       if (generation == scanGeneration) busy = false
      }
@@ -271,6 +314,7 @@ class MainActivity : ComponentActivity() {
    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { scan() }
    val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { scan() }
    fun requestAccess() {
+    if (!legacyStorage) return
     if (Build.VERSION.SDK_INT >= 30) {
      try {
       settings.launch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
@@ -279,6 +323,54 @@ class MainActivity : ComponentActivity() {
       settings.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
      }
     } else permission.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+   }
+   suspend fun refreshLinkedFolders() {
+    safFolders = withContext(Dispatchers.IO) { safLibrary.folders() }
+   }
+   val chooseBookFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    if (uri != null) scope.launch {
+     try {
+      withContext(Dispatchers.IO) { safLibrary.addTree(uri) }
+      refreshLinkedFolders()
+      scan(force = true)
+     } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+     } catch (e: Exception) {
+      scope.launch(Dispatchers.IO) { localErrors.record(AqlamErrorEvent.IMPORT, e) }
+      operationMessage = if (arabic) "تعذّر ربط المجلد المختار" else "Could not link the selected folder"
+     }
+    }
+   }
+   fun unlinkFolder(folder: SafFolder) {
+    scope.launch {
+     try {
+      scanJob?.cancel()
+      withContext(Dispatchers.IO) { safLibrary.unlink(folder.uri) }
+      refreshLinkedFolders()
+      scan(force = true)
+     } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+     } catch (e: Exception) {
+      scope.launch(Dispatchers.IO) { localErrors.record(AqlamErrorEvent.IMPORT, e) }
+      operationMessage = if (arabic) "تعذّر إلغاء ربط المجلد" else "Could not unlink the folder"
+     }
+    }
+   }
+   val exportErrorLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+    if (uri != null) scope.launch {
+     try {
+      withContext(Dispatchers.IO) {
+       val output = contentResolver.openOutputStream(uri) ?: error("Log output is unavailable")
+       output.use(localErrors::export)
+      }
+      operationMessage = if (arabic) "تم تصدير سجل الأخطاء" else "Error log exported"
+     } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+     } catch (e: Exception) {
+      scope.launch(Dispatchers.IO) { localErrors.record(AqlamErrorEvent.SETTINGS, e) }
+      operationMessage = if (arabic) "تعذر تصدير سجل الأخطاء" else "Could not export the error log"
+     }
+    }
    }
    LaunchedEffect(library) {
     val snapshot = try {
@@ -295,6 +387,13 @@ class MainActivity : ComponentActivity() {
      emptyList()
     }
     if (books.isEmpty() && lastScanStarted == null) books = snapshot
+    try {
+     refreshLinkedFolders()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+     throw e
+    } catch (e: Exception) {
+     scope.launch(Dispatchers.IO) { localErrors.record(AqlamErrorEvent.IMPORT, e) }
+    }
     scan()
    }
    LaunchedEffect(lifecycle) {
@@ -319,15 +418,58 @@ class MainActivity : ComponentActivity() {
    var grid by remember { mutableStateOf(prefs.getBoolean("grid",true)) }
    var selected by remember { mutableStateOf<BookEntry?>(null) }
    var reader by remember { mutableStateOf<BookEntry?>(null) }
-   var readerOrigin by remember { mutableIntStateOf(0) }
-   var returning by remember{mutableStateOf(false)}
-   fun openReader(book:BookEntry){if(returning)return;readerOrigin=pager.currentPage;reader=book}
-   fun closeReader(){if(reader==null||returning)return;val origin=readerOrigin.coerceIn(0,4);reader=null;if(pager.currentPage!=origin||pager.isScrollInProgress){returning=true;scope.launch{try{pager.scrollToPage(origin)}finally{returning=false}}}}
+   var readerPath by rememberSaveable { mutableStateOf<String?>(null) }
+   var readerOrigin by rememberSaveable { mutableIntStateOf(0) }
+   var returning by remember { mutableStateOf(false) }
+   fun openReader(book: BookEntry) {
+    if (returning) return
+    if (reader == null) readerOrigin = pager.currentPage
+    reader = book
+    readerPath = book.path
+   }
+   fun closeReader() {
+    if (reader == null || returning) return
+    val origin = readerOrigin.coerceIn(0, 4)
+    readerPath = null
+    reader = null
+    if (pager.currentPage != origin || pager.isScrollInProgress) {
+     returning = true
+     scope.launch {
+      try {
+       pager.scrollToPage(origin)
+      } finally {
+       returning = false
+      }
+     }
+    }
+   }
    var metadataBook by remember { mutableStateOf<BookEntry?>(null) }
    var readingFilter by remember{mutableIntStateOf(0)}
    var autoMode by remember{mutableIntStateOf(prefs.getInt("autoMode",0).coerceIn(0,3))}
-   var pendingBook by remember{mutableStateOf(intent.getStringExtra("open_book"))}
-   LaunchedEffect(books,pendingBook){pendingBook?.let{path->books.firstOrNull{it.path==path}?.let{openReader(it);pendingBook=null}}}
+   val launchRequest by readerRequests.collectAsState()
+   LaunchedEffect(books, launchRequest, readerPath, returning, libraryReady) {
+    if (returning) return@LaunchedEffect
+    val request = launchRequest
+    if (request == null && reader != null) return@LaunchedEffect
+    val requested = request?.path ?: readerPath ?: return@LaunchedEffect
+    val candidate = books.firstOrNull { it.path == requested }
+    val exact = ReaderLaunchPolicy.match(requested, listOfNotNull(candidate?.path))
+    if (exact != null && candidate != null) {
+     val readable = withContext(Dispatchers.IO) { File(exact).isFile }
+     if (readable) {
+      if (request != null) {
+       if (readerRequests.compareAndSet(request, null)) openReader(candidate)
+      } else if (reader == null && readerPath == exact) {
+       reader = candidate
+      }
+      return@LaunchedEffect
+     }
+    }
+    if (libraryReady) {
+     if (request != null) readerRequests.compareAndSet(request, null)
+     else if (reader == null && readerPath == requested) readerPath = null
+    }
+   }
    LaunchedEffect(downloads, lifecycle) {
     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
      downloads.collectionSignals().collect {
@@ -337,6 +479,7 @@ class MainActivity : ComponentActivity() {
        throw e
       } catch (e: Exception) {
        android.util.Log.w("AQLAM", "Could not collect a completed book download", e)
+       scope.launch(Dispatchers.IO) { localErrors.record(AqlamErrorEvent.DOWNLOAD, e) }
       }
      }
     }
@@ -351,13 +494,17 @@ class MainActivity : ComponentActivity() {
    var fileActionBusy by remember { mutableStateOf(false) }
    var trashEntries by remember { mutableStateOf(emptyList<BookTrashEntry>()) }
    var trashDelete by remember { mutableStateOf<BookTrashEntry?>(null) }
-   var operationMessage by remember { mutableStateOf("") }
    suspend fun loadTrash() {
     val cutoff = System.currentTimeMillis() - BOOK_TRASH_RETENTION_MS
     trashEntries = withContext(Dispatchers.IO) { trash.list().filter { it.trashedAt > cutoff } }
    }
-   fun reportFileError(message: String, error: Exception) {
+   fun reportFileError(
+    message: String,
+    error: Exception,
+    event: AqlamErrorEvent = AqlamErrorEvent.IMPORT,
+   ) {
     android.util.Log.w("AQLAM", message, error)
+    scope.launch(Dispatchers.IO) { localErrors.record(event, error) }
     operationMessage = if (arabic) "تعذر إكمال العملية" else "Could not complete the operation"
    }
    fun removeBooks(targets: List<BookEntry>, moveToTrash: Boolean) {
@@ -515,7 +662,7 @@ class MainActivity : ComponentActivity() {
      } catch (e: kotlinx.coroutines.CancellationException) {
       throw e
      } catch (e: Exception) {
-      reportFileError("Could not export the library backup", e)
+      reportFileError("Could not export the library backup", e, AqlamErrorEvent.BACKUP_EXPORT)
      } finally {
       archiveBusy = false
      }
@@ -553,7 +700,7 @@ class MainActivity : ComponentActivity() {
         } catch (e: kotlinx.coroutines.CancellationException) {
          throw e
         } catch (e: Exception) {
-         reportFileError("Could not restore the library backup", e)
+         reportFileError("Could not restore the library backup", e, AqlamErrorEvent.BACKUP_RESTORE)
         } finally {
          archiveBusy = false
         }
@@ -861,6 +1008,44 @@ class MainActivity : ComponentActivity() {
          SettingsSection(if(arabic)"اللغة" else "Language"){
           Row(verticalAlignment=Alignment.CenterVertically) { Text("العربية",Modifier.weight(1f)); Switch(arabic,{arabic=it;prefs.edit().putBoolean("arabic",it).apply()}) }
          }
+         SettingsSection(if (arabic) "الوصول إلى الكتب" else "Book access") {
+          OutlinedButton(onClick = { chooseBookFolder.launch(null) }) {
+           Text(if (arabic) "اختيار مجلد كتب" else "Choose a book folder")
+          }
+          Text(if (arabic) "يستورد أقلام نسخاً من المجلدات التي تختارها فقط، ولا يغير الملفات الأصلية."
+          else "AQLAM imports copies from the folders you choose and leaves the original files untouched.")
+          safFolders.forEach { folder ->
+           Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+             Text(folder.name, maxLines = 2)
+             if (!folder.granted) {
+              Text(if (arabic) "اختر المجلد مرة ثانية لاستعادة الوصول" else "Select the folder again to restore access")
+             }
+            }
+            TextButton(onClick = { unlinkFolder(folder) }) {
+             Text(if (arabic) "فك الربط" else "Unlink")
+            }
+           }
+          }
+          Row(verticalAlignment = Alignment.CenterVertically) {
+           Text(if (arabic) "فحص شامل للذاكرة (قديم)" else "Full storage scan (legacy)", Modifier.weight(1f))
+           Switch(legacyStorage, onCheckedChange = { enabled ->
+            legacyStorage = enabled
+            prefs.edit().putBoolean("legacyStorageEnabled", enabled).apply()
+            if (enabled && !hasFileAccess()) requestAccess() else scan(force = true)
+           })
+          }
+          if (legacyStorage && !allowed) TextButton(onClick = ::requestAccess) {
+           Text(if (arabic) "منح إذن الفحص الشامل" else "Grant full scan access")
+          }
+         }
+         SettingsSection(if (arabic) "سجل الأخطاء" else "Error log") {
+          Text(if (arabic) "سجل محلي بلا أسماء الكتب أو مساراتها. لا يُرسل تلقائياً."
+          else "Stored locally without book names or paths. Nothing is sent automatically.")
+          OutlinedButton(onClick = { exportErrorLog.launch("AQLAM-errors.txt") }) {
+           Text(if (arabic) "تصدير سجل الأخطاء" else "Export error log")
+          }
+         }
          SettingsSection(if(arabic)"النسخ الاحتياطي والاستعادة" else "Backup & restore"){
          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           OutlinedButton(
@@ -968,8 +1153,26 @@ class MainActivity : ComponentActivity() {
           }}){Text(if(checkingDuplicates) (if(arabic)"جارٍ الفحص" else "Checking") else (if(arabic)"كشف المكررات" else "Find duplicates"))}
           if(duplicatesOnly){Text("${duplicatePaths.size}");TextButton(onClick={duplicatesOnly=false}){Text(if(arabic)"عرض الكل" else "Show all")}}
          }
-         if(!allowed) Button(onClick={requestAccess()},modifier=Modifier.fillMaxWidth()) { Text(if(arabic) "السماح بفحص جميع الملفات" else "Allow file scanning") }
-         else OutlinedButton(enabled=!busy,onClick={scan(force = true)},modifier=Modifier.fillMaxWidth()) { Text(if(arabic) "إعادة فحص الذاكرة" else "Rescan storage") }
+         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(onClick = { chooseBookFolder.launch(null) }, modifier = Modifier.weight(1f)) {
+           Text(if (arabic) "اختيار مجلد" else "Choose folder")
+          }
+          OutlinedButton(enabled = !busy, onClick = { scan(force = true) }, modifier = Modifier.weight(1f)) {
+           Text(if (arabic) "إعادة فحص" else "Rescan")
+          }
+         }
+         safResult?.let { result ->
+          if (result.imported + result.updated + result.failed > 0) {
+           Text(
+            if (arabic) "استُورد: ${result.imported} • حُدّث: ${result.updated} • تعذّر: ${result.failed}"
+            else "Imported: ${result.imported} • Updated: ${result.updated} • Failed: ${result.failed}",
+            style = MaterialTheme.typography.labelSmall,
+           )
+          }
+          if (result.limitReached) {
+           Text(if (arabic) "وصل الفحص إلى حدّ هذه الدفعة." else "The scan reached its current batch limit.")
+          }
+         }
          if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
           Row {
            TextButton(onClick = { zipImport.launch("application/zip") }, modifier = Modifier.weight(1f)) {
@@ -1622,6 +1825,7 @@ class MainActivity : ComponentActivity() {
       throw error
      } catch (error: Exception) {
       android.util.Log.w("AQLAM", "Could not read book text", error)
+      localErrors.record(AqlamErrorEvent.READER, error)
       ReaderContent("")
      }
     }

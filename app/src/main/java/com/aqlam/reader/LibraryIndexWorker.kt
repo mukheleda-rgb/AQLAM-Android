@@ -32,9 +32,12 @@ import org.xmlpull.v1.XmlPullParser
 private const val MAX_TEXT = 2_000_000
 private const val MAX_XML = 16_000_000L
 private const val TAG = "AQLAM-Index"
-internal fun sharedBookAccess(context: Context): Boolean =
-    if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+internal fun sharedBookAccess(context: Context): Boolean {
+    val setting = context.getSharedPreferences("mira", Context.MODE_PRIVATE).all["legacyStorageEnabled"]
+    if (setting == false) return false
+    return if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
     else context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+}
 
 internal class LibraryIndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -53,6 +56,7 @@ internal class LibraryIndexWorker(context: Context, params: WorkerParameters) : 
                     coroutineContext.ensureActive()
                     if (!timeLeft()) break
                     count++
+                    if (!book.path.startsWith(prefix) && !sharedBookAccess(applicationContext)) continue
                     val file = try { File(book.path).canonicalFile } catch (e: Exception) {
                         Log.w(TAG, "Could not resolve indexed book safely", e)
                         database.complete(book, null, shouldRetryAfterScan = true)
@@ -74,6 +78,7 @@ internal class LibraryIndexWorker(context: Context, params: WorkerParameters) : 
                         throw e
                     } catch (e: Exception) {
                         Log.w(TAG, "Could not index book contents (" + file.extension + ")", e)
+                        AqlamErrorLog(applicationContext).record(AqlamErrorEvent.LIBRARY_INDEX, e)
                         null
                     }
                     coroutineContext.ensureActive()
