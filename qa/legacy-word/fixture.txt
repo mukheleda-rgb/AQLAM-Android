@@ -1,0 +1,3 @@
+AQLAM legacy Word reader
+AQLAMWORDMARKER7B43 is fixture text, not its file name.
+مرحبا من مستند وورد قديم.

@@ -77,7 +77,7 @@ jobs:
           PY
             bytes=$(stat -c %s "$apk")
             test "$bytes" -lt "$dbg_bytes"
-            cp "$apk" "apk-output/AQLAM-1.0.0-rc5-$abi-$kind.apk"
+            cp "$apk" "apk-output/AQLAM-1.0.0-rc6-$abi-$kind.apk"
             printf '%s %s: %s bytes\n' "$abi" "$kind" "$bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           done
       - name: Remove temporary private key file
@@ -93,3 +93,64 @@ jobs:
           name: AQLAM-release-by-abi
           path: apk-output/*.apk
           if-no-files-found: error
+
+  legacy-word:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: AQLAM-release-by-abi
+          path: smoke-input/release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: AQLAM-debug
+          path: smoke-input/debug
+      - name: Boot Android 35, import the fixture, and verify reader text
+        run: |
+          set -euo pipefail
+          sudo chmod a+rw /dev/kvm
+          echo no | avdmanager create avd -n WordSmoke -k 'system-images;android-35;google_apis;x86_64' --force
+          emulator -avd WordSmoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 180 adb wait-for-device
+          timeout 180 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 3; done'
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          release=$(find smoke-input/release -maxdepth 1 -name '*-x86_64-*.apk' -print -quit)
+          test -n "$release"
+          debug=smoke-input/debug/app-debug.apk
+          if bash qa/legacy-word/smoke.sh "$release"; then
+            echo 'Legacy Word reader body verified on optimized x86_64.' >> "$GITHUB_STEP_SUMMARY"
+            if bash qa/epub-mode/smoke.sh "$release"; then
+              echo 'EPUB spine order and mode handoff verified.' >> "$GITHUB_STEP_SUMMARY"
+            else
+              adb logcat -d -t 300 > "$RUNNER_TEMP/epub-logcat.txt"
+              exit 1
+            fi
+          else
+            adb logcat -d -t 300 > "$RUNNER_TEMP/legacy-word-release-logcat.txt"
+            if bash qa/legacy-word/smoke.sh "$debug"; then
+              echo 'Release failed; Debug reader body passed. Investigate optimization or packaging.' >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo 'Both Release and Debug reader smoke checks failed.' >> "$GITHUB_STEP_SUMMARY"
+              adb logcat -d -t 300 > "$RUNNER_TEMP/legacy-word-debug-logcat.txt"
+            fi
+            exit 1
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: Reader-device-smoke-logs
+          path: |
+            ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/legacy-word-*-logcat.txt
+            ${{ runner.temp }}/epub-logcat.txt

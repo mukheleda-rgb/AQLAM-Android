@@ -323,8 +323,14 @@ class MainActivity : ComponentActivity() {
    }
    val pulse=rememberInfiniteTransition(label="title")
    val phase by pulse.animateFloat(0f,1f,infiniteRepeatable(tween(2200),RepeatMode.Reverse),label="phase")
-   var formats by remember{mutableStateOf(if(prefs.getBoolean("bookFormatDefaults31",false))prefs.getStringSet("formats",BookFormats.defaults)?.toSet()?:BookFormats.defaults else BookFormats.defaults)}
-   LaunchedEffect(Unit){if(!prefs.getBoolean("bookFormatDefaults31",false))prefs.edit().putStringSet("formats",formats).putBoolean("bookFormatDefaults31",true).apply()}
+   var formats by remember {
+    mutableStateOf(BookFormats.selection(prefs.getStringSet("formats", null)))
+   }
+   LaunchedEffect(Unit) {
+    if (!prefs.getBoolean("bookFormatDefaults31", false)) {
+     prefs.edit().putStringSet("formats", formats).putBoolean("bookFormatDefaults31", true).apply()
+    }
+   }
    var moreFormats by remember{mutableStateOf(false)}
    var libraryQuery by remember { mutableStateOf("") }
    var searchedQuery by remember { mutableStateOf("") }
@@ -364,7 +370,31 @@ class MainActivity : ComponentActivity() {
      }
     }
     if(exitDialog) AlertDialog(onDismissRequest={exitDialog=false},title={Text(if(arabic)"خروج من أقلام؟" else "Exit AQLAM?")},text={Text(if(arabic)"هل تريد إغلاق التطبيق؟ سيتم حفظ تقدم القراءة." else "Close the app? Reading progress is saved.")},confirmButton={TextButton(onClick={exitDialog=false;finish()}){Text(if(arabic)"خروج" else "Exit")}},dismissButton={TextButton(onClick={exitDialog=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
-    if(reader!=null) { val opened=reader!!;if(formatOf(opened) in BookFormats.pending)Surface(Modifier.fillMaxSize()){Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){Text(opened.name,style=MaterialTheme.typography.titleLarge);Spacer(Modifier.height(12.dp));Text(if(arabic)"يمكن عرض هذا النوع في المكتبة والرفوف، لكن فتحه داخل القارئ لم يُدعم بعد." else "This format is indexed in the library and shelves, but built-in reading is not yet supported.");TextButton(onClick={scope.launch{val ok=withContext(Dispatchers.IO){ExternalBook.prepare(this@MainActivity,File(opened.path))};if(ok!=null){try{startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(ok,ExternalBook.mime(opened.name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))}catch(e:Exception){android.widget.Toast.makeText(this@MainActivity,if(arabic)"لا يوجد قارئ متوافق" else "No compatible reader",android.widget.Toast.LENGTH_SHORT).show()}}else android.widget.Toast.makeText(this@MainActivity,if(arabic)"تعذر تجهيز الملف" else "Unable to prepare file",android.widget.Toast.LENGTH_SHORT).show()}}){Text(if(arabic)"فتح بقارئ خارجي" else "Open with another reader")};TextButton(onClick={closeReader()}){Text(if(arabic)"رجوع" else "Back")}}}else ReaderScreen(opened,arabic){closeReader()} } else Scaffold { padding ->
+    val opened = reader
+    if (opened != null) {
+     key(opened.path) {
+      if (formatOf(opened) in BookFormats.pending) {
+       Surface(Modifier.fillMaxSize()) {
+        Column(
+         Modifier.fillMaxSize().padding(24.dp),
+         verticalArrangement = Arrangement.Center,
+         horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+         Text(opened.name, style = MaterialTheme.typography.titleLarge)
+         Spacer(Modifier.height(12.dp))
+         Text(
+          if (arabic) "يمكن فهرسة DJVU في المكتبة والرفوف، لكن قراءته تحتاج إلى تطبيق آخر."
+          else "DJVU is listed in the library and shelves, but needs an external reader."
+         )
+         ExternalBookButton(opened, arabic)
+         TextButton(onClick = { closeReader() }) { Text(if (arabic) "رجوع" else "Back") }
+        }
+       }
+      } else {
+       ReaderScreen(opened, arabic) { closeReader() }
+      }
+     }
+    } else Scaffold { padding ->
      BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
       val wide = maxWidth >= 840.dp
       val short = maxHeight < 480.dp
@@ -552,11 +582,58 @@ class MainActivity : ComponentActivity() {
          if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
           TextButton(onClick={zipImport.launch("application/zip")}){Text(if(arabic)"استيراد كتب من ZIP" else "Import books from ZIP")}
           Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-           BookFormats.primary.forEach{ext->FilterChip(selected=ext in formats,onClick={formats=if(ext in formats)formats-ext else formats+ext;prefs.edit().putStringSet("formats",formats).apply()},label={Text(ext.uppercase()+if(ext in BookFormats.pending)" *" else "")})}
+           BookFormats.primary.forEach { extension ->
+            FilterChip(
+             selected = extension in formats,
+             onClick = {
+              formats = if (extension in formats) formats - extension else formats + extension
+              prefs.edit().putStringSet("formats", formats).apply()
+             },
+             label = { Text(extension.uppercase()) }
+            )
+           }
           }
-          Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={moreFormats=!moreFormats}){Text(if(moreFormats){if(arabic)"إخفاء الصيغ الأخرى" else "Hide other formats"}else{if(arabic)"صيغ أخرى" else "Other formats"})};TextButton(onClick={formats=BookFormats.defaults;prefs.edit().putStringSet("formats",formats).apply()}){Text(if(arabic)"الافتراضي" else "Default")}}
-          if(moreFormats)Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){BookFormats.secondary.forEach{ext->FilterChip(selected=ext in formats,onClick={formats=if(ext in formats)formats-ext else formats+ext;prefs.edit().putStringSet("formats",formats).apply()},label={Text(ext.uppercase())})}}
-          if(formats.any{it in BookFormats.pending})Text(if(arabic)"* تظهر الملفات في المكتبة، لكن قارئها الداخلي لم يكتمل بعد." else "* Listed in the library; built-in reading is not yet supported.",style=MaterialTheme.typography.labelSmall)
+          Row(verticalAlignment = Alignment.CenterVertically) {
+           TextButton(onClick = { moreFormats = !moreFormats }) {
+            Text(
+             if (moreFormats) {
+              if (arabic) "إخفاء الصيغ الأخرى" else "Hide other formats"
+             } else {
+              if (arabic) "صيغ أخرى" else "Other formats"
+             }
+            )
+           }
+           TextButton(onClick = {
+            formats = BookFormats.defaults
+            prefs.edit().putStringSet("formats", formats).apply()
+           }) { Text(if (arabic) "الافتراضي" else "Default") }
+          }
+          if (moreFormats) {
+           Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+           ) {
+            BookFormats.secondary.forEach { extension ->
+             FilterChip(
+              selected = extension in formats,
+              onClick = {
+               formats = if (extension in formats) formats - extension else formats + extension
+               prefs.edit().putStringSet("formats", formats).apply()
+              },
+              label = {
+               val title = extension.uppercase()
+               Text(if (extension in BookFormats.pending) "$title *" else title)
+              }
+             )
+            }
+           }
+          }
+          if (moreFormats || formats.any { it in BookFormats.pending }) {
+           Text(
+            if (arabic) "* صيغة DJVU تحتاج إلى قارئ خارجي." else "* DJVU needs an external reader.",
+            style = MaterialTheme.typography.labelSmall
+           )
+          }
           val labels = if(arabic) listOf("الاسم","التاريخ","الحجم") else listOf("Name","Date","Size")
           Row(verticalAlignment=Alignment.CenterVertically) {
            Box {
@@ -776,6 +853,72 @@ class MainActivity : ComponentActivity() {
   } }
  } catch(e:Exception){null to 0}
  private fun epubCover(path:String):Bitmap? = try { java.util.zip.ZipFile(path).use { zip -> val entry=zip.entries().asSequence().firstOrNull { !it.isDirectory && it.name.contains("cover",true) && it.name.substringAfterLast('.').lowercase() in setOf("jpg","jpeg","png","webp") && it.size in 1..10000000 }; if(entry==null) null else zip.getInputStream(entry).use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize=4 }) } } } catch(e:Exception){null}
+ @Composable
+ private fun ExternalBookButton(book: BookEntry, arabic: Boolean) {
+  val scope = rememberCoroutineScope()
+  var preparing by remember(book.path) { mutableStateOf(false) }
+  TextButton(enabled = !preparing, onClick = {
+   preparing = true
+   scope.launch {
+    try {
+     val uri = withContext(Dispatchers.IO) {
+      ExternalBook.prepare(this@MainActivity, File(book.path))
+     }
+     if (uri != null) {
+      startActivity(ExternalBook.viewIntent(uri, book.name))
+     } else {
+      showReaderMessage(if (arabic) "تعذر تجهيز الملف" else "Unable to prepare the file")
+     }
+    } catch (error: android.content.ActivityNotFoundException) {
+     android.util.Log.w("AQLAM", "No external reader for the book", error)
+     showReaderMessage(if (arabic) "لا يوجد قارئ متوافق" else "No compatible reader is installed")
+    } catch (error: SecurityException) {
+     android.util.Log.w("AQLAM", "Cannot share book with external reader", error)
+     showReaderMessage(if (arabic) "تعذر فتح الملف خارج أقلام" else "Cannot open the book externally")
+    } finally {
+     preparing = false
+    }
+   }
+  }) {
+   val label = if (arabic) "فتح بتطبيق خارجي" else "Open with another app"
+   Text(if (preparing) if (arabic) "جارٍ تجهيز الملف" else "Preparing file" else label)
+  }
+ }
+
+ private fun showReaderMessage(message: String) {
+  android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+ }
+
+ private data class ReaderContent(
+  val text: String,
+  val problem: PalmBook.Problem? = null,
+  val epubIndex: EpubTextIndex? = null
+ )
+
+ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String = when (problem) {
+  PalmBook.Problem.KF8 ->
+   if (arabic) "هذا الكتاب يستخدم AZW3/KF8؛ افتحه بقارئ يدعم هذه الصيغة."
+   else "This book uses AZW3/KF8. Open it with a compatible reader."
+  PalmBook.Problem.HUFF_CDIC ->
+   if (arabic) "الكتاب يستخدم ضغط HUFF/CDIC غير المدعوم داخل أقلام."
+   else "This book uses HUFF/CDIC compression, which AQLAM does not support."
+  PalmBook.Problem.ENCRYPTED ->
+   if (arabic) "الكتاب محمي. افتحه بتطبيق مزوّد الكتاب باستخدام الحساب المخوّل."
+   else "The book is protected. Open it in the provider's app with the authorized account."
+  PalmBook.Problem.COMPRESSION ->
+   if (arabic) "الكتاب يستخدم نوع ضغط غير مدعوم." else "This book uses unsupported compression."
+  PalmBook.Problem.MALFORMED ->
+   if (arabic) "بنية ملف MOBI غير صالحة أو الملف ناقص." else "The MOBI file is malformed or incomplete."
+  PalmBook.Problem.EMPTY ->
+   if (arabic) "لم يعثر أقلام على نص قابل للقراءة." else "No readable text was found."
+  PalmBook.Problem.IO ->
+   if (arabic) "تعذّر الوصول إلى الملف. تحقّق من موقعه وصلاحية الوصول."
+   else "The file could not be accessed. Check its location and permissions."
+  else ->
+   if (arabic) "تعذر قراءة الملف: قد يكون تالفاً أو محمياً أو غير مدعوم."
+   else "Cannot read this file: it may be damaged, protected, or unsupported."
+ }
+
  @Composable private fun ReaderScreen(book:BookEntry,arabic:Boolean,close:()->Unit) {
   val stats=getSharedPreferences("reading_stats",MODE_PRIVATE)
   var lastInteraction by remember(book.path) { mutableStateOf<Long?>(null) }
@@ -823,7 +966,18 @@ class MainActivity : ComponentActivity() {
   var selectionMode by remember{mutableStateOf(false)}
   var richEpub by remember{mutableStateOf(false)}
   val epub=book.name.endsWith(".epub",true)
-  if(richEpub)EpubRichDialog(book.path,arabic,onTextMode={richEpub=false},onInteraction={recordInteraction()},close=close)
+  var epubLocation by remember(book.path) {
+   mutableStateOf(if (epub) readEpubLocation(prefs, book.path) else null)
+  }
+  var epubJump by remember(book.path) { mutableStateOf<Int?>(null) }
+  var epubTextAnchor by remember(book.path) { mutableStateOf<Int?>(null) }
+  var epubTextRestoreCount by remember(book.path) { mutableIntStateOf(0) }
+  fun setEpubLocation(location: EpubLocation) {
+   if (location != epubLocation) {
+    epubLocation = location
+    writeEpubLocation(prefs, book.path, location)
+   }
+  }
   val speaker=remember{ReaderSpeaker(this@MainActivity)}
   DisposableEffect(speaker){onDispose{speaker.close()}}
   DisposableEffect(Unit){val old=window.attributes.screenBrightness;onDispose{window.attributes=window.attributes.apply{screenBrightness=old}}}
@@ -867,7 +1021,54 @@ class MainActivity : ComponentActivity() {
   }},confirmButton={TextButton(onClick={readerSettings=false}){Text(if(arabic)"تم" else "Done")}})
   var retry by remember(book.path){mutableIntStateOf(0)}
   val count by produceState(-1,book.path,retry) { value=-1;value=if(pdf)withContext(Dispatchers.IO){render(0,32).second}else 0 }
-  val content by produceState<String?>(null,book.path,retry){if(!pdf){value=null;value=withContext(Dispatchers.IO){try{LargeText.read(File(book.path))}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){""}}}}
+  val readerContent by produceState<ReaderContent?>(null, book.path, retry) {
+   if (!pdf) {
+    value = null
+    value = withContext(Dispatchers.IO) {
+     try {
+      val file = File(book.path)
+      if (epub) {
+       val index = LargeText.readEpub(file)
+       ReaderContent(index.text, epubIndex = index)
+      } else if (formatOf(book) in BookFormats.palm) {
+       when (val result = PalmBook.readResult(file, 1_000_000)) {
+        is PalmBook.Result.Text -> ReaderContent(result.text)
+        is PalmBook.Result.Failure -> ReaderContent("", result.problem)
+       }
+      } else {
+       ReaderContent(LargeText.read(file))
+      }
+     } catch (error: kotlinx.coroutines.CancellationException) {
+      throw error
+     } catch (error: Exception) {
+      android.util.Log.w("AQLAM", "Could not read book text", error)
+      ReaderContent("")
+     }
+    }
+   }
+  }
+  val content = readerContent?.text
+  val epubIndex = readerContent?.epubIndex
+  val initialEpubAbsolute = remember(epubIndex) {
+   epubLocation?.let { epubIndex?.absoluteAt(it) }
+  }
+  if (richEpub) {
+   val fallback = if (prefs.contains(book.path) && !prefs.contains("epubChapter:" + book.path)) {
+    epubIndex?.locationAt(page * EPUB_PAGE_CHARS)
+   } else null
+   EpubRichDialog(
+    book.path,
+    arabic,
+    onTextMode = {
+     epubJump = epubLocation?.let { epubIndex?.absoluteAt(it) }
+     richEpub = false
+    },
+    onInteraction = { recordInteraction() },
+    startLocation = epubLocation ?: fallback,
+    onLocation = ::setEpubLocation,
+    close = close
+   )
+  }
   Box(Modifier.fillMaxSize().background(paperColor).pointerInput(book.path) {
    awaitPointerEventScope {
     while (true) {
@@ -877,15 +1078,46 @@ class MainActivity : ComponentActivity() {
    }
   }) {
    if((pdf&&count<0)||(!pdf&&content==null))Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally){CircularProgressIndicator();Text(if(arabic)"جارٍ فتح الكتاب" else "Opening book");TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")}}
-   else if((pdf&&count==0)||(!pdf&&content.isNullOrBlank()))Column(Modifier.align(Alignment.Center).padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(if(arabic)"تعذر قراءة الملف: قد يكون تالفاً أو محمياً أو غير مدعوم." else "Cannot read this file: damaged, protected or unsupported.");Row{TextButton(onClick={retry++}){Text(if(arabic)"إعادة المحاولة" else "Retry")};TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")}};if(epub)TextButton(onClick={richEpub=true}){Text("EPUB")}}
+   else if ((pdf && count == 0) || (!pdf && content.isNullOrBlank())) {
+    Column(Modifier.align(Alignment.Center).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+     Text(readerProblem(readerContent?.problem, arabic))
+     ExternalBookButton(book, arabic)
+     Row {
+      TextButton(onClick = { retry++ }) { Text(if (arabic) "إعادة المحاولة" else "Retry") }
+      TextButton(onClick = close) { Text(if (arabic) "رجوع" else "Back") }
+     }
+     if (epub) TextButton(onClick = { richEpub = true }) { Text("EPUB") }
+    }
+   }
    else {
-    val chunks=remember(content){content.orEmpty().chunked(1600).ifEmpty { listOf("") }}
-    val total=if(pdf) count else chunks.size
-    val state=rememberPagerState(initialPage=page.coerceIn(0,total-1)){total}
+    val chunks = remember(content) { content.orEmpty().chunked(EPUB_PAGE_CHARS).ifEmpty { listOf("") } }
+    val total = if (pdf) count else chunks.size
+    val initialPage = initialEpubAbsolute?.div(EPUB_PAGE_CHARS) ?: page
+    val state = rememberPagerState(initialPage = initialPage.coerceIn(0, total - 1)) { total }
+    LaunchedEffect(epubJump, total) {
+     val target = epubJump ?: return@LaunchedEffect
+     state.scrollToPage((target / EPUB_PAGE_CHARS).coerceIn(0, total - 1))
+     epubTextAnchor = target
+     epubTextRestoreCount++
+     epubJump = null
+    }
     val continuousList=rememberLazyListState(initialFirstVisibleItemIndex=page.coerceIn(0,total-1))
     val useContinuous=pdf&&continuous
     LaunchedEffect(useContinuous,total){if(useContinuous){continuousList.scrollToItem(state.currentPage.coerceIn(0,total-1));snapshotFlow{continuousList.firstVisibleItemIndex}.distinctUntilChanged().collect{index->if(state.currentPage!=index)state.scrollToPage(index.coerceIn(0,total-1))}}}
-    LaunchedEffect(state.settledPage,total){if(page!=state.settledPage)recordInteraction();page=state.settledPage;prefs.edit().putInt(book.path,page).putInt("total:"+book.path,total).apply()}
+    var countedFirstPage by remember(state) { mutableStateOf(false) }
+    LaunchedEffect(state.settledPage, total) {
+     val settled = state.settledPage
+     val target = epubJump ?: epubTextAnchor
+     val restoredPage = target?.div(EPUB_PAGE_CHARS)
+     if (page != settled && countedFirstPage && !richEpub && restoredPage != settled) {
+      recordInteraction()
+      epubTextAnchor = null
+      epubIndex?.locationAt(settled * EPUB_PAGE_CHARS)?.let(::setEpubLocation)
+     }
+     countedFirstPage = true
+     page = settled
+     prefs.edit().putInt(book.path, page).putInt("total:" + book.path, total).apply()
+    }
     DisposableEffect(state,total,book.path){onDispose{prefs.edit().putInt(book.path,state.settledPage.coerceIn(0,total-1)).putInt("total:"+book.path,total).apply()}}
     suspend fun jump(index:Int){val target=index.coerceIn(0,total-1);if(useContinuous)continuousList.scrollToItem(target);state.scrollToPage(target)}
     var zoom by remember(state.currentPage){mutableFloatStateOf(1f)}
@@ -944,7 +1176,19 @@ class MainActivity : ComponentActivity() {
 
     if(searchOpen)AlertDialog(onDismissRequest={searchOpen=false},title={Text(if(arabic)"بحث في الكتاب" else "Search book")},text={Column{
      OutlinedTextField(query,{query=it},singleLine=true,label={Text(if(arabic)"كلمة البحث" else "Search term")})
-     val matches=if(pdf)pdfMatches.orEmpty() else remember(query,chunks){if(query.isBlank())emptyList() else chunks.indices.filter{chunks[it].contains(query,true)}}
+     val matches = if (pdf) pdfMatches.orEmpty() else remember(query, chunks, epubIndex) {
+      if (query.isBlank()) emptyList()
+      else if (epubIndex != null) {
+       val results = linkedSetOf<Int>()
+       var offset = epubIndex.text.indexOf(query, ignoreCase = true)
+       while (offset >= 0 && results.size < 500) {
+        val matchPage = offset / EPUB_PAGE_CHARS
+        results.add(matchPage)
+        offset = epubIndex.text.indexOf(query, (matchPage + 1) * EPUB_PAGE_CHARS, ignoreCase = true)
+       }
+       results.toList()
+      } else chunks.indices.filter { chunks[it].contains(query, ignoreCase = true) }
+     }
      if(pdf && Build.VERSION.SDK_INT<35)Text(if(arabic)"بحث PDF يتطلب Android 15 أو أحدث" else "PDF search requires Android 15+")
      if(pdf&&pdfMatches==null&&query.isNotBlank())LinearProgressIndicator(Modifier.fillMaxWidth())
      if(query.isNotBlank()&&matches.isEmpty()&&(!pdf||pdfMatches!=null))Text(if(arabic)"لا توجد نتائج" else "No matches")
@@ -991,10 +1235,45 @@ class MainActivity : ComponentActivity() {
        else Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){if(failed)Column(horizontalAlignment=Alignment.CenterHorizontally){Text(if(arabic)"تعذر عرض الصفحة" else "Unable to render page");TextButton(onClick={pageRetry++}){Text(if(arabic)"إعادة المحاولة" else "Retry")}}else CircularProgressIndicator()}
       }
       else {
-       val styled=remember(chunks[index],highlights,passages){PassageStore.annotate(ReaderExtras.annotate(chunks[index],highlights,markColors),index,passages,markColors)}
-       val textStyle=MaterialTheme.typography.bodyLarge.copy(fontFamily=family(readerFamily),fontSize=fontSize.sp,lineHeight=(fontSize*spacing).sp,color=inkColor)
-       if(selectionMode)SelectableReadingPage(styled,index,textStyle,margin,arabic,markColors,{entry->passages=passages+entry;PassageStore.save(prefs,book.path,passages)},{selectionMode=false;controls=true})
-       else Text(styled,Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),style=textStyle)
+       val styled = remember(chunks[index], highlights, passages, epubIndex, index) {
+        val base = ReaderExtras.annotate(chunks[index], highlights, markColors)
+        val annotated = PassageStore.annotate(base, index, passages, markColors)
+        epubIndex?.styleHeadings(annotated, index) ?: annotated
+       }
+       val textStyle = MaterialTheme.typography.bodyLarge.copy(
+        color = inkColor,
+        fontSize = fontSize.sp,
+        lineHeight = (fontSize * spacing).sp,
+        fontFamily = family(readerFamily)
+       )
+       if (selectionMode) {
+        SelectableReadingPage(
+         styled, index, textStyle, margin, arabic, markColors,
+         { entry ->
+          passages = passages + entry
+          PassageStore.save(prefs, book.path, passages)
+         },
+         { selectionMode = false; controls = true }
+        )
+       } else if (epubIndex != null) {
+        val target = epubTextAnchor ?: initialEpubAbsolute
+        val inside = target?.takeIf { it / EPUB_PAGE_CHARS == index }?.rem(EPUB_PAGE_CHARS) ?: 0
+        key(index, epubTextRestoreCount) {
+         EpubSyncedText(
+          styled,
+          textStyle,
+          margin.dp,
+          inside,
+          trackPosition = index == state.settledPage && !richEpub && epubJump == null
+         ) { offset ->
+          epubIndex.locationAt(index * EPUB_PAGE_CHARS + offset)?.let(::setEpubLocation)
+         }
+        }
+       } else {
+        Text(styled, Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),
+         style = textStyle)
+       }
+
       }
       if(effect==4 && !vertical && !useContinuous && zoom<=1.01f && offset>.001f)PaperFoldOverlay(offset,arabic!=((state.currentPage-index+state.currentPageOffsetFraction)>0),paperColor)
       Canvas(Modifier.fillMaxSize()) {
@@ -1170,11 +1449,21 @@ class MainActivity : ComponentActivity() {
  }
  private fun family(i:Int)=when(i){1->androidx.compose.ui.text.font.FontFamily.Serif;2->androidx.compose.ui.text.font.FontFamily.SansSerif;3->androidx.compose.ui.text.font.FontFamily.Monospace;4->androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.el_messiri,FontWeight.Normal));5->customFamily ?: androidx.compose.ui.text.font.FontFamily.Default;else->androidx.compose.ui.text.font.FontFamily.Default}
  private fun appTypography(i:Int):Typography{val t=Typography();val f=family(i);return t.copy(displayLarge=t.displayLarge.copy(fontFamily=f),displayMedium=t.displayMedium.copy(fontFamily=f),displaySmall=t.displaySmall.copy(fontFamily=f),headlineLarge=t.headlineLarge.copy(fontFamily=f),headlineMedium=t.headlineMedium.copy(fontFamily=f),headlineSmall=t.headlineSmall.copy(fontFamily=f),titleLarge=t.titleLarge.copy(fontFamily=f),titleMedium=t.titleMedium.copy(fontFamily=f),titleSmall=t.titleSmall.copy(fontFamily=f),bodyLarge=t.bodyLarge.copy(fontFamily=f),bodyMedium=t.bodyMedium.copy(fontFamily=f),bodySmall=t.bodySmall.copy(fontFamily=f),labelLarge=t.labelLarge.copy(fontFamily=f),labelMedium=t.labelMedium.copy(fontFamily=f),labelSmall=t.labelSmall.copy(fontFamily=f))}
- private fun readSample(book:BookEntry):String=try{
-  val ext=book.name.substringAfterLast('.').lowercase()
-  if(ext in setOf("pdf","cbz","cbr")||BookFormats.normalize(ext) in BookFormats.pending)"" else if(ext in ExtraBooks.extensions)ExtraBooks.read(File(book.path),60000) else if(ext=="epub")java.util.zip.ZipFile(book.path).use{zip->zip.entries().asSequence().filter{!it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","htm","xhtml")}.take(8).joinToString(" "){entry->zip.getInputStream(entry).bufferedReader().use{r->val b=CharArray(12000);val n=r.read(b);if(n>0)android.text.Html.fromHtml(String(b,0,n),0).toString()else ""}}}
-  else File(book.path).bufferedReader().use{r->val b=CharArray(60000);val n=r.read(b);if(n>0)String(b,0,n)else ""}
- }catch(e:Exception){""}
+ private suspend fun readSample(book: BookEntry): String = try {
+  val extension = formatOf(book)
+  val file = File(book.path)
+  when {
+   extension in setOf("pdf", "cbz", "cbr") || extension in BookFormats.pending -> ""
+   extension == "epub" -> LargeText.readEpub(file, 60_000).text
+   extension in ExtraBooks.extensions -> ExtraBooks.read(file, 60_000)
+   else -> file.bufferedReader().use { reader -> LargeText.bounded(reader, 60_000) }
+  }
+ } catch (error: kotlinx.coroutines.CancellationException) {
+  throw error
+ } catch (error: Exception) {
+  android.util.Log.w("AQLAM", "Could not read book sample", error)
+  ""
+ }
  private suspend fun searchContents(books:List<BookEntry>,query:String):Set<String>{
   val matches=mutableSetOf<String>()
   for(book in books){
@@ -1186,7 +1475,11 @@ class MainActivity : ComponentActivity() {
    if(cached!=null && cached.contains(query,true)){matches.add(book.path);continue}
    if(cached==null){try{val sample=readSample(book);libraryIndex.saveContent(book.path,book.modified,book.size,sample);if(sample.contains(query,true)){matches.add(book.path);continue}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){}}
    val found=try{
-    if(ext in ExtraBooks.extensions)ExtraBooks.read(File(book.path),1000000).contains(query,true) else if(ext=="epub")java.util.zip.ZipFile(book.path).use{zip->zip.entries().asSequence().filter{!it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("html","htm","xhtml")}.take(300).any{entry->coroutineContext.ensureActive();zip.getInputStream(entry).bufferedReader().use{reader->val buf=CharArray(200000);val n=reader.read(buf);n>0 && android.text.Html.fromHtml(String(buf,0,n),0).toString().contains(query,true)}}}
+    if (ext == "epub") {
+     LargeText.readEpub(File(book.path)).text.contains(query, ignoreCase = true)
+    } else if (ext in ExtraBooks.extensions) {
+     ExtraBooks.read(File(book.path), 1_000_000).contains(query, ignoreCase = true)
+    }
     else File(book.path).bufferedReader().use{reader->val buf=CharArray(16384);var tail="";var hit=false;while(!hit){coroutineContext.ensureActive();val n=reader.read(buf);if(n<0)break;val part=tail+String(buf,0,n);hit=part.contains(query,true);tail=part.takeLast((query.length-1).coerceAtLeast(0))};hit}
    }catch(e:java.io.IOException){false}catch(e:SecurityException){false}
    if(found)matches.add(book.path)

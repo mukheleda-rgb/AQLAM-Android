@@ -100,6 +100,8 @@ internal object BackupPreferenceSchema {
     fun reading(values: Map<String, Any>): Map<String, Any> = values.mapValues { (key, value) ->
         when {
             key in readerFlags -> value.also { require(it is Boolean) }
+            key.startsWith("epubSyncChapter:") -> value.also { require(it is Int && it >= 0) }
+            key.startsWith("epubSyncFraction:") -> float(value).also { require(it in 0f..1f) }
             key in readerFloats -> float(value).also { validateReaderFloat(key, it) }
             key in readerOptions -> value.also { require(it is Int && it in readerOptions.getValue(key)) }
             key.startsWith("marks:") -> value.also {

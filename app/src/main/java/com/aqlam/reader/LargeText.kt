@@ -34,13 +34,76 @@ internal object LargeText{
   "txt" -> readTxt(file)
   "md","csv","log","tsv","json"->file.bufferedReader().use{bounded(it,LIMIT)}
   "html","htm","xhtml"->android.text.Html.fromHtml(file.bufferedReader().use{bounded(it,LIMIT)},0).toString()
-  "epub"->ZipFile(file).use{zip->
-   val ordered=EpubPackage.chapters(file.path).map{it.path}.ifEmpty{zip.entries().asSequence().filter{!it.isDirectory&&it.name.substringAfterLast('.').lowercase() in setOf("html","htm","xhtml")}.map{it.name}.take(1000).toList()}
-   val out=StringBuilder()
-   for(name in ordered){coroutineContext.ensureActive();if(out.length>=LIMIT)break;val entry=zip.getEntry(name)?:continue;val html=zip.getInputStream(entry).bufferedReader().use{bounded(it,minOf(500000,LIMIT-out.length))};out.append(android.text.Html.fromHtml(html,0).toString().take(LIMIT-out.length));if(out.length<LIMIT)out.append('\n')}
-   out.toString()
-  }
+  "epub" -> readEpub(file).text
   else->ExtraBooks.read(file,1_000_000)
  }
+
+ /** Build one stable text/index pass in EPUB spine order. Each source and the book are bounded. */
+ suspend fun readEpub(file: File, limit: Int = LIMIT): EpubTextIndex = ZipFile(file).use { zip ->
+  require(limit in 1..LIMIT)
+  val out = StringBuilder()
+  val chapters = mutableListOf<EpubTextChapter>()
+  val headings = mutableListOf<EpubTextSpan>()
+  var htmlBudget = maxOf(500_000, limit * 4)
+  EpubPackage.orderedPaths(zip).forEachIndexed { index, name ->
+   coroutineContext.ensureActive()
+   if (out.length >= limit || htmlBudget <= 0) return@use EpubTextIndex(out.toString(), chapters, headings)
+   val entry = zip.getEntry(name) ?: return@forEachIndexed
+   val html = zip.getInputStream(entry).buffered().use { input ->
+    input.mark(4)
+    val first = input.read()
+    val second = input.read()
+    input.reset()
+    val encoding = when {
+     first == 0xFE && second == 0xFF || first == 0xFF && second == 0xFE -> Charsets.UTF_16
+     first == 0 && second == '<'.code -> Charsets.UTF_16BE
+     first == '<'.code && second == 0 -> Charsets.UTF_16LE
+     else -> Charsets.UTF_8
+    }
+    input.reader(encoding).use { bounded(it, minOf(500_000, htmlBudget)) }.removePrefix("\uFEFF")
+   }
+   htmlBudget -= html.length
+   val separator = if (out.isEmpty()) "" else "\n\n"
+   val spanned = android.text.Html.fromHtml(readableEpubHtml(html), android.text.Html.FROM_HTML_MODE_LEGACY)
+   val sourceHeadings = spanned.getSpans(0, spanned.length, android.text.style.RelativeSizeSpan::class.java)
+    .map { EpubTextSpan(spanned.getSpanStart(it), spanned.getSpanEnd(it)) }
+   val readable = normalizeEpubChapter(spanned.toString(), sourceHeadings, limit - out.length - separator.length)
+   if (readable.text.isNotEmpty()) {
+    out.append(separator)
+    val start = out.length
+    out.append(readable.text)
+    chapters += EpubTextChapter(index, start, out.length)
+    readable.headings.forEach { headings += EpubTextSpan(start + it.start, start + it.end) }
+   } else {
+    chapters += EpubTextChapter(index, out.length, out.length)
+   }
+  }
+  EpubTextIndex(out.toString(), chapters, headings)
+ }
+
 }
 
+
+private val bodyStart = Regex("<body\\b[^>]{0,2048}>", RegexOption.IGNORE_CASE)
+private val headStart = Regex("<head\\b[^>]{0,2048}>", RegexOption.IGNORE_CASE)
+private val nonReadingOpen = Regex("<(script|style)\\b[^>]{0,2048}>", RegexOption.IGNORE_CASE)
+internal fun readableEpubHtml(html: String): String {
+ val body = bodyStart.find(html)
+ val start = body?.range?.last?.plus(1) ?: headStart.find(html)?.let {
+  val end = html.indexOf("</head>", it.range.last + 1, ignoreCase = true)
+  if (end >= 0) end + "</head>".length else 0
+ } ?: 0
+ val end = html.indexOf("</body>", start, ignoreCase = true).takeIf { it >= 0 } ?: html.length
+ val selected = html.substring(start, end)
+ var cursor = 0
+ return buildString {
+  while (cursor < selected.length) {
+   val open = nonReadingOpen.find(selected, cursor) ?: break
+   append(selected, cursor, open.range.first)
+   val token = "</" + open.groupValues[1] + ">"
+   val close = selected.indexOf(token, open.range.last + 1, ignoreCase = true)
+   cursor = if (close >= 0) close + token.length else selected.length
+  }
+  append(selected, cursor, selected.length)
+ }
+}
