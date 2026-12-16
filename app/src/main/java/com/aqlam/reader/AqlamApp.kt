@@ -972,7 +972,7 @@ internal fun MainActivity.AqlamApp(
          tabs.forEachIndexed { i,label -> Row(verticalAlignment=Alignment.CenterVertically) { Text(label,Modifier.weight(1f));TextButton(onClick={bgTarget=backgroundSlot(i);bgPicker.launch(arrayOf("image/*"))}){Text(labels.getString(R.string.local_ui_image))};TextButton(onClick={File(filesDir,"bg"+backgroundSlot(i)).delete();bgRevision++}){Text(labels.getString(R.string.local_ui_remove))} } }
           if(panoramic){
           Text(labels.getString(R.string.local_ui_panorama_crop))
-          val preview = sharedBackground
+          val preview = panoramaBackground
           preview?.let{bmp->val cropped=remember(bmp,cropHeight,cropY){val h=(bmp.height*cropHeight).toInt().coerceIn(1,bmp.height);Bitmap.createBitmap(bmp,0,((bmp.height-h)*cropY).toInt(),bmp.width,h)};Image(cropped.asImageBitmap(),null,Modifier.fillMaxWidth().height(100.dp),contentScale=ContentScale.Fit)}
           Text(labels.getString(R.string.local_ui_crop_height));Slider(cropHeight,{cropHeight=it;prefs.edit().putFloat("cropHeight",it).apply()},valueRange=.15f..1f)
           Text(labels.getString(R.string.local_ui_crop_position));Slider(cropY,{cropY=it;prefs.edit().putFloat("cropY",it).apply()})
