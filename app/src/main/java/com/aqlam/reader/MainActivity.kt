@@ -1339,9 +1339,13 @@ class MainActivity : ComponentActivity() {
     fontFamily = family(readerFamily)
    )
    val pageWidth = if (useSpread) (maxWidth - 8.dp) / 2 else maxWidth
-   val density = LocalDensity.current
-   val paddedWidth = with(density) { (pageWidth.roundToPx() - margin.dp.roundToPx() * 2 - 1).coerceAtLeast(1) }
-   val paddedHeight = with(density) { (maxHeight.roundToPx() - margin.dp.roundToPx() * 2 - 1).coerceAtLeast(1) }
+   val viewportDensity = LocalDensity.current
+   val paddedWidth = with(viewportDensity) {
+    (pageWidth.roundToPx() - margin.dp.roundToPx() * 2 - 1).coerceAtLeast(1)
+   }
+   val paddedHeight = with(viewportDensity) {
+    (maxHeight.roundToPx() - margin.dp.roundToPx() * 2 - 1).coerceAtLeast(1)
+   }
    val measurer = rememberTextMeasurer(cacheSize = 0)
    var pagination by remember(content, epubIndex, paddedWidth, paddedHeight, textStyle, measurer) {
     mutableStateOf<TextPagination?>(null)
@@ -1615,7 +1619,7 @@ class MainActivity : ComponentActivity() {
       else if (useSpread && state.layoutInfo.visiblePagesInfo.size >= 2) abs(state.currentPageOffsetFraction)
       else abs(state.currentPage - index + state.currentPageOffsetFraction).coerceIn(0f, 1f)
      var textMetrics by remember(index) { mutableStateOf<TextLayoutResult?>(null) }
-     val marginPx = with(density) { margin.dp.roundToPx() }
+     val marginPx = with(viewportDensity) { margin.dp.roundToPx() }
      val taps = Modifier.pointerInput(index, markMode, selectionMode, marginPx) {
       if (!selectionMode) detectTapGestures(
        onTap = { tap ->

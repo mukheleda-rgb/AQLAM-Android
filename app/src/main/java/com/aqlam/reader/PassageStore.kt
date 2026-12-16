@@ -2,6 +2,7 @@ package com.aqlam.reader
 import android.content.SharedPreferences
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -103,9 +104,15 @@ internal object PassageStore {
                 Passage(row.getString("id"), row.getInt("page"), row.getInt("start"), row.getInt("end"),
                     quote, row.getInt("color").coerceIn(0, 3),
                     candidateStart.takeIf { valid }, candidateEnd.takeIf { valid })
-            } catch (_: Exception) { null }
+            } catch (error: Exception) {
+                Log.w("AQLAM", "Invalid stored passage", error)
+                null
+            }
         }
-    } catch (_: Exception) { emptyList() }
+    } catch (error: Exception) {
+        Log.w("AQLAM", "Could not load stored passages", error)
+        emptyList()
+    }
 
     fun save(prefs: SharedPreferences, path: String, entries: List<Passage>) {
         val array = JSONArray()
@@ -181,8 +188,8 @@ internal object PassageStore {
       save(Passage(UUID.randomUUID().toString(),page,from,to,quote,i,absolute?.plus(from),absolute?.plus(to)));range=TextRange.Zero},modifier=Modifier.size(32.dp),colors=IconButtonDefaults.filledIconButtonColors(containerColor=c)){Text("✓",color=Color.Black)}}
      Spacer(Modifier.weight(1f));TextButton(onClick=close){Text(if(arabic)"تم" else "Done")}
     }
-    Row{TextButton(enabled=quote.isNotBlank(),onClick={val url="https://translate.google.com/?sl=auto&tl="+(if(arabic)"ar" else "en")+"&text="+Uri.encode(quote.take(500));try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){}}){Text(if(arabic)"ترجمة" else "Translate")}
-     TextButton(enabled=quote.isNotBlank(),onClick={try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://en.wiktionary.org/wiki/Special:Search?search="+Uri.encode(quote.take(100)))))}catch(e:Exception){}}){Text(if(arabic)"قاموس" else "Dictionary")}
+    Row{TextButton(enabled=quote.isNotBlank(),onClick={val url="https://translate.google.com/?sl=auto&tl="+(if(arabic)"ar" else "en")+"&text="+Uri.encode(quote.take(500));try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){Log.w("AQLAM", "Could not open selection tool", e)}}){Text(if(arabic)"ترجمة" else "Translate")}
+     TextButton(enabled=quote.isNotBlank(),onClick={try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://en.wiktionary.org/wiki/Special:Search?search="+Uri.encode(quote.take(100)))))}catch(e:Exception){Log.w("AQLAM", "Could not open selection tool", e)}}){Text(if(arabic)"قاموس" else "Dictionary")}
     }
    }
   }
