@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.*
 import androidx.compose.ui.unit.dp
 import java.util.UUID
@@ -185,7 +186,12 @@ internal object PassageStore {
     Text(if(quote.isBlank()){if(arabic)"اضغط مطولاً على كلمة واسحب لتحديد النص" else "Long press a word and drag to select"}else quote,maxLines=2,style=MaterialTheme.typography.labelMedium)
     Row(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
      colors.forEachIndexed{i,c->FilledIconButton(enabled=quote.isNotBlank(),onClick={val absolute=pageStart?.takeIf{it>=0&&it<=Int.MAX_VALUE-to}
-      save(Passage(UUID.randomUUID().toString(),page,from,to,quote,i,absolute?.plus(from),absolute?.plus(to)));range=TextRange.Zero},modifier=Modifier.size(32.dp),colors=IconButtonDefaults.filledIconButtonColors(containerColor=c)){Text("✓",color=Color.Black)}}
+      save(Passage(UUID.randomUUID().toString(),page,from,to,quote,i,absolute?.plus(from),absolute?.plus(to)));range=TextRange.Zero},modifier=Modifier.size(32.dp),colors=IconButtonDefaults.filledIconButtonColors(containerColor=c)){
+      Icon(
+       painterResource(R.drawable.ic_aqlam_check), aqlamString(R.string.action_confirm_highlight, arabic),
+       tint = aqlamPaperInk(c)
+      )
+     }}
      Spacer(Modifier.weight(1f));TextButton(onClick=close){Text(if(arabic)"تم" else "Done")}
     }
     Row{TextButton(enabled=quote.isNotBlank(),onClick={val url="https://translate.google.com/?sl=auto&tl="+(if(arabic)"ar" else "en")+"&text="+Uri.encode(quote.take(500));try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){Log.w("AQLAM", "Could not open selection tool", e)}}){Text(if(arabic)"ترجمة" else "Translate")}

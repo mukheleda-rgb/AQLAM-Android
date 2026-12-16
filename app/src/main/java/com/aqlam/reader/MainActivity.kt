@@ -83,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.core.view.WindowCompat
@@ -180,9 +181,14 @@ class MainActivity : ComponentActivity() {
    var dark by remember { mutableStateOf(prefs.getBoolean("dark", true)) }
    var opacity by remember { mutableFloatStateOf(prefs.getFloat("opacity", .8f)) }
    var theme by remember { mutableIntStateOf(prefs.getInt("theme", 0).coerceIn(0,9)) }
-   val colors = listOf(0xFF70D6B4,0xFF70B9FF,0xFFB89AFF,0xFFFF9966,0xFF50C878,0xFFFF8FA3,0xFFAAAAAA,0xFFFFC04D,0xFF9EE7FF,0xFFD4FF55).map { Color(it) }
-   val names = listOf("Midnight Mint","Ocean Blue","Royal Purple","Sunset","Emerald","Rose","Graphite","Amber","Arctic","Neon")
-   val tabs = if(arabic) listOf("الرئيسية","المكتبة","الرفوف","اكتشاف","الإعدادات") else listOf("Home","Library","Shelves","Discover","Settings")
+   val colors = aqlamThemeSeeds
+   val names = aqlamThemeNames
+   val labels = aqlamResources(arabic)
+   val tabIds = listOf(R.string.tab_home, R.string.tab_library, R.string.tab_shelves,
+    R.string.tab_discover, R.string.tab_settings)
+   val tabs = tabIds.map { labels.getString(it) }
+   var settingsQuery by rememberSaveable { mutableStateOf("") }
+   var readingPreferencesOpen by rememberSaveable { mutableStateOf(false) }
    val pager = rememberPagerState { 5 }
    val scope = rememberCoroutineScope()
    var books by remember { mutableStateOf(emptyList<BookEntry>()) }
@@ -337,7 +343,7 @@ class MainActivity : ComponentActivity() {
       throw e
      } catch (e: Exception) {
       scope.launch(Dispatchers.IO) { localErrors.record(AqlamErrorEvent.IMPORT, e) }
-      operationMessage = if (arabic) "تعذّر ربط المجلد المختار" else "Could not link the selected folder"
+      operationMessage = labels.getString(R.string.local_ui_could_not_link_the_selected_folder)
      }
     }
    }
@@ -352,7 +358,7 @@ class MainActivity : ComponentActivity() {
       throw e
      } catch (e: Exception) {
       scope.launch(Dispatchers.IO) { localErrors.record(AqlamErrorEvent.IMPORT, e) }
-      operationMessage = if (arabic) "تعذّر إلغاء ربط المجلد" else "Could not unlink the folder"
+      operationMessage = labels.getString(R.string.local_ui_could_not_unlink_the_folder)
      }
     }
    }
@@ -363,12 +369,12 @@ class MainActivity : ComponentActivity() {
        val output = contentResolver.openOutputStream(uri) ?: error("Log output is unavailable")
        output.use(localErrors::export)
       }
-      operationMessage = if (arabic) "تم تصدير سجل الأخطاء" else "Error log exported"
+      operationMessage = labels.getString(R.string.local_ui_error_log_exported)
      } catch (e: kotlinx.coroutines.CancellationException) {
       throw e
      } catch (e: Exception) {
       scope.launch(Dispatchers.IO) { localErrors.record(AqlamErrorEvent.SETTINGS, e) }
-      operationMessage = if (arabic) "تعذر تصدير سجل الأخطاء" else "Could not export the error log"
+      operationMessage = labels.getString(R.string.local_ui_could_not_export_the_error_log)
      }
     }
    }
@@ -414,7 +420,7 @@ class MainActivity : ComponentActivity() {
      scanJob?.cancel()
     }
    }
-   val zipImport=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->if(uri!=null)scope.launch{val n=withContext(Dispatchers.IO){try{contentResolver.openInputStream(uri)?.use{ReaderExtras.importZip(it,library)}?:0}catch(e:Exception){0}};android.widget.Toast.makeText(this@MainActivity,(if(arabic)"كتب مستوردة: " else "Imported: ")+n,android.widget.Toast.LENGTH_SHORT).show();scan(force = true)}}
+   val zipImport=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->if(uri!=null)scope.launch{val n=withContext(Dispatchers.IO){try{contentResolver.openInputStream(uri)?.use{ReaderExtras.importZip(it,library)}?:0}catch(e:Exception){0}};android.widget.Toast.makeText(this@MainActivity,(labels.getString(R.string.local_ui_imported))+n,android.widget.Toast.LENGTH_SHORT).show();scan(force = true)}}
    var grid by remember { mutableStateOf(prefs.getBoolean("grid",true)) }
    var selected by remember { mutableStateOf<BookEntry?>(null) }
    var reader by remember { mutableStateOf<BookEntry?>(null) }
@@ -505,7 +511,7 @@ class MainActivity : ComponentActivity() {
    ) {
     android.util.Log.w("AQLAM", message, error)
     scope.launch(Dispatchers.IO) { localErrors.record(event, error) }
-    operationMessage = if (arabic) "تعذر إكمال العملية" else "Could not complete the operation"
+    operationMessage = labels.getString(R.string.local_ui_could_not_complete_the_operation)
    }
    fun removeBooks(targets: List<BookEntry>, moveToTrash: Boolean) {
     if (fileActionBusy || targets.isEmpty()) return
@@ -565,7 +571,7 @@ class MainActivity : ComponentActivity() {
     if (fileActionBusy) return
     if (item.trashedAt <= System.currentTimeMillis() - BOOK_TRASH_RETENTION_MS) {
      trashEntries = trashEntries.filterNot { it.id == item.id }
-     operationMessage = if (arabic) "انتهت مدة استرجاع هذا الكتاب" else "This book’s restore period expired"
+     operationMessage = labels.getString(R.string.local_ui_this_book_s_restore_period_expired)
      return
     }
     fileActionBusy = true
@@ -584,8 +590,8 @@ class MainActivity : ComponentActivity() {
       loadTrash()
       reloadLibraryMetadata()
       operationMessage = if (restored == null) {
-       if (arabic) "تعذرت استعادة الكتاب" else "Could not restore the book"
-      } else if (arabic) "أُعيد الكتاب إلى المكتبة" else "Book restored to the library"
+       labels.getString(R.string.local_ui_could_not_restore_the_book)
+      } else labels.getString(R.string.local_ui_book_restored_to_the_library)
      } catch (e: kotlinx.coroutines.CancellationException) {
       throw e
      } catch (e: Exception) {
@@ -616,8 +622,8 @@ class MainActivity : ComponentActivity() {
       loadTrash()
       reloadLibraryMetadata()
       operationMessage = if (removed == null) {
-       if (arabic) "تعذر الحذف النهائي" else "Could not permanently delete the book"
-      } else if (arabic) "حُذف الكتاب نهائياً" else "Book permanently deleted"
+       labels.getString(R.string.local_ui_could_not_permanently_delete_the_book)
+      } else labels.getString(R.string.local_ui_book_permanently_deleted)
      } catch (e: kotlinx.coroutines.CancellationException) {
       throw e
      } catch (e: Exception) {
@@ -658,7 +664,7 @@ class MainActivity : ComponentActivity() {
        val output = contentResolver.openOutputStream(uri) ?: error("Backup output is unavailable")
        output.use { FullBackup.write(this@MainActivity, it) }
       }
-      operationMessage = if (arabic) "تم حفظ النسخة الاحتياطية" else "Backup saved"
+      operationMessage = labels.getString(R.string.local_ui_backup_saved)
      } catch (e: kotlinx.coroutines.CancellationException) {
       throw e
      } catch (e: Exception) {
@@ -674,10 +680,9 @@ class MainActivity : ComponentActivity() {
    archiveUri?.let { uri ->
     AlertDialog(
      onDismissRequest = { archiveUri = null },
-     title = { Text(if (arabic) "استعادة نسخة أقلام؟" else "Restore AQLAM backup?") },
+     title = { Text(labels.getString(R.string.local_ui_restore_aqlam_backup)) },
      text = {
-      Text(if (arabic) "تُستعاد البيانات والتخصيصات الموجودة في النسخة. ملفات الكتب لا تُحذف."
-      else "The included library data and customizations will be restored. Book files are not deleted.")
+      Text(labels.getString(R.string.local_ui_the_included_library_data_and_customizat))
      },
      confirmButton = {
       TextButton(onClick = {
@@ -705,10 +710,10 @@ class MainActivity : ComponentActivity() {
          archiveBusy = false
         }
        }
-      }) { Text(if (arabic) "استعادة" else "Restore") }
+      }) { Text(labels.getString(R.string.local_ui_restore)) }
      },
      dismissButton = {
-      TextButton(onClick = { archiveUri = null }) { Text(if (arabic) "إلغاء" else "Cancel") }
+      TextButton(onClick = { archiveUri = null }) { Text(labels.getString(R.string.local_ui_cancel)) }
      }
     )
    }
@@ -730,8 +735,8 @@ class MainActivity : ComponentActivity() {
    val fontPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
     if(uri!=null)scope.launch{
      val loaded=withContext(Dispatchers.IO){importCustomFont(uri)}
-     if(loaded!=null){customFamily=loaded;activeFontLabel=prefs.getString("activeFontLabel","")?:"";activeFontFile=prefs.getString("activeFontFile","")?:"";fontFiles=File(filesDir,"fonts").listFiles()?.sortedBy{it.lastModified()}?.toList()?:emptyList();fontChoice=5;prefs.edit().putInt("fontChoice",5).apply();fontImportStatus=if(arabic)"تم استيراد الخط وتعيينه للواجهة" else "Font imported and applied"}
-     else fontImportStatus=if(arabic)"تعذر فتح الخط" else "Unable to load font"
+     if(loaded!=null){customFamily=loaded;activeFontLabel=prefs.getString("activeFontLabel","")?:"";activeFontFile=prefs.getString("activeFontFile","")?:"";fontFiles=File(filesDir,"fonts").listFiles()?.sortedBy{it.lastModified()}?.toList()?:emptyList();fontChoice=5;prefs.edit().putInt("fontChoice",5).apply();fontImportStatus=labels.getString(R.string.local_ui_font_imported_and_applied)}
+     else fontImportStatus=labels.getString(R.string.local_ui_unable_to_load_font)
     }
    }
    var tabEffect by remember{mutableIntStateOf(prefs.getInt("tabEffect",0).coerceIn(0,3))}
@@ -852,7 +857,10 @@ class MainActivity : ComponentActivity() {
       (readingFilter == 0 || readingStatus(book, recent) == readingFilter)
     }
    }
-   MaterialTheme(colorScheme = if(dark) darkColorScheme(primary=colors[theme]) else lightColorScheme(primary=colors[theme]),typography=appTypography(fontChoice)) {
+   val colorScheme = remember(dark, theme) { aqlamColorScheme(dark, colors[theme]) }
+   val activeFamily = family(fontChoice)
+   val typography = remember(activeFamily) { aqlamTypography(activeFamily) }
+   MaterialTheme(colorScheme = colorScheme, typography = typography) {
     CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
     var exitDialog by remember { mutableStateOf(false) }
     BackHandler {
@@ -863,7 +871,7 @@ class MainActivity : ComponentActivity() {
       BackAction.IGNORE->Unit
      }
     }
-    if(exitDialog) AlertDialog(onDismissRequest={exitDialog=false},title={Text(if(arabic)"خروج من أقلام؟" else "Exit AQLAM?")},text={Text(if(arabic)"هل تريد إغلاق التطبيق؟ سيتم حفظ تقدم القراءة." else "Close the app? Reading progress is saved.")},confirmButton={TextButton(onClick={exitDialog=false;finish()}){Text(if(arabic)"خروج" else "Exit")}},dismissButton={TextButton(onClick={exitDialog=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
+    if(exitDialog) AlertDialog(onDismissRequest={exitDialog=false},title={Text(labels.getString(R.string.local_ui_exit_aqlam))},text={Text(labels.getString(R.string.local_ui_close_the_app_reading_progress_is_saved))},confirmButton={TextButton(onClick={exitDialog=false;finish()}){Text(labels.getString(R.string.local_ui_exit))}},dismissButton={TextButton(onClick={exitDialog=false}){Text(labels.getString(R.string.local_ui_cancel))}})
     val opened = reader
     if (opened != null) {
      key(opened.path) {
@@ -877,11 +885,10 @@ class MainActivity : ComponentActivity() {
          Text(opened.name, style = MaterialTheme.typography.titleLarge)
          Spacer(Modifier.height(12.dp))
          Text(
-          if (arabic) "يمكن فهرسة DJVU في المكتبة والرفوف، لكن قراءته تحتاج إلى تطبيق آخر."
-          else "DJVU is listed in the library and shelves, but needs an external reader."
+          labels.getString(R.string.local_ui_djvu_is_listed_in_the_library_and_shelve)
          )
          ExternalBookButton(opened, arabic)
-         TextButton(onClick = { closeReader() }) { Text(if (arabic) "رجوع" else "Back") }
+         TextButton(onClick = { closeReader() }) { Text(labels.getString(R.string.local_ui_back)) }
         }
        }
       } else {
@@ -945,90 +952,128 @@ class MainActivity : ComponentActivity() {
        }
        Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().fillMaxHeight().graphicsLayer{val d=abs(pager.currentPage-page+pager.currentPageOffsetFraction).coerceIn(0f,1f);when(if (motionAllowed) tabEffect else 0){1->alpha=1f-.65f*d;2->{scaleX=1f-.1f*d;scaleY=scaleX};3->translationY=40f*d}}.then(if(page==1 || page==2) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(page==3) { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){DownloadPanel(downloads,arabic,Modifier.weight(1f));ScanPaper(arabic,library,Modifier.weight(1f)){scan(force = true)}}; OnlineBooks(arabic,opacity,library,downloads){scan(force = true)} } else if(page==4) {
-         Text(if(arabic)"الإعدادات" else "Settings",style=MaterialTheme.typography.headlineSmall)
-         Text(if(arabic)"تخصيص أقلام" else "Personalize AQLAM",style=MaterialTheme.typography.bodySmall)
-         SettingsSection(if(arabic)"المظهر والثيم والخلفيات" else "Appearance, theme & backgrounds"){
-          Row(verticalAlignment=Alignment.CenterVertically) { Text(if(arabic) "الوضع الليلي" else "Dark mode",Modifier.weight(1f)); Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()}) }
+         Text(labels.getString(R.string.settings_title), style = MaterialTheme.typography.headlineSmall)
+         Text(labels.getString(R.string.settings_subtitle), style = MaterialTheme.typography.bodySmall)
+         SettingsSearchField(settingsQuery, { settingsQuery = it }, arabic)
+         val visibleSettings = remember(settingsQuery) { SettingsSearch.matches(settingsQuery) }
+         if (visibleSettings.isEmpty()) {
+          Text(labels.getString(R.string.settings_search_empty), style = MaterialTheme.typography.bodyMedium)
+         }
+         if (readingPreferencesOpen) {
+          AlertDialog(
+           onDismissRequest = { readingPreferencesOpen = false },
+           title = { Text(labels.getString(R.string.settings_reader_preferences)) },
+           text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+             ReaderPreferencesPanel(arabic, reading, showImageControls = true)
+            }
+           },
+           confirmButton = {
+            TextButton(onClick = { readingPreferencesOpen = false }) {
+             Text(labels.getString(R.string.reader_settings_done))
+            }
+           }
+          )
+         }
+         if (SettingsSectionKey.APPEARANCE in visibleSettings)
+          SettingsSection(labels.getString(R.string.settings_appearance)){
+          Row(verticalAlignment=Alignment.CenterVertically) { Text(labels.getString(R.string.local_ui_dark_mode),Modifier.weight(1f)); Switch(dark,{dark=it;prefs.edit().putBoolean("dark",it).apply()}) }
           Row(verticalAlignment = Alignment.CenterVertically) {
-           Text(if (arabic) "تقليل الحركة" else "Reduce motion", Modifier.weight(1f))
+           Text(labels.getString(R.string.local_ui_reduce_motion), Modifier.weight(1f))
            Switch(reduceMotion, { enabled ->
             reduceMotion = enabled
             prefs.edit().putBoolean("reduceMotion", enabled).apply()
            })
           }
-          Text(if(arabic)"لون الثيم" else "Theme color")
+          Text(labels.getString(R.string.local_ui_theme_color))
           var expanded by remember { mutableStateOf(false) }
          Box { Button(onClick={expanded=true}) { Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(18.dp).background(colors[theme])); Spacer(Modifier.width(8.dp)); Text(names[theme]) } }; DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) { names.forEachIndexed { i,n -> DropdownMenuItem(text={Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(22.dp).background(colors[i])); Spacer(Modifier.width(12.dp)); Text(n) }},onClick={theme=i;expanded=false;prefs.edit().putInt("theme",i).apply()}) } } }
           HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-          Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic)"خلفية موحدة" else "Unified background",Modifier.weight(1f));Switch(unified,{unified=it;if(it)panoramic=false;prefs.edit().putBoolean("unified",it).putBoolean("panoramic",panoramic).apply()})}
-         TextButton(onClick={bgTarget=7;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic)"اختيار الخلفية الموحدة" else "Choose unified image")}
-          Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic) "خلفية بانورامية" else "Panoramic background",Modifier.weight(1f));Switch(panoramic,{panoramic=it;if(it)unified=false;prefs.edit().putBoolean("panoramic",it).putBoolean("unified",unified).apply()})}
-         TextButton(onClick={bgTarget=6;bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "اختيار الصورة البانورامية" else "Choose panoramic image")}
-         tabs.forEachIndexed { i,label -> Row(verticalAlignment=Alignment.CenterVertically) { Text(label,Modifier.weight(1f));TextButton(onClick={bgTarget=backgroundSlot(i);bgPicker.launch(arrayOf("image/*"))}){Text(if(arabic) "صورة" else "Image")};TextButton(onClick={File(filesDir,"bg"+backgroundSlot(i)).delete();bgRevision++}){Text(if(arabic) "إزالة" else "Remove")} } }
+          Row(verticalAlignment=Alignment.CenterVertically){Text(labels.getString(R.string.local_ui_unified_background),Modifier.weight(1f));Switch(unified,{unified=it;if(it)panoramic=false;prefs.edit().putBoolean("unified",it).putBoolean("panoramic",panoramic).apply()})}
+         TextButton(onClick={bgTarget=7;bgPicker.launch(arrayOf("image/*"))}){Text(labels.getString(R.string.local_ui_choose_unified_image))}
+          Row(verticalAlignment=Alignment.CenterVertically){Text(labels.getString(R.string.local_ui_panoramic_background),Modifier.weight(1f));Switch(panoramic,{panoramic=it;if(it)unified=false;prefs.edit().putBoolean("panoramic",it).putBoolean("unified",unified).apply()})}
+         TextButton(onClick={bgTarget=6;bgPicker.launch(arrayOf("image/*"))}){Text(labels.getString(R.string.local_ui_choose_panoramic_image))}
+         tabs.forEachIndexed { i,label -> Row(verticalAlignment=Alignment.CenterVertically) { Text(label,Modifier.weight(1f));TextButton(onClick={bgTarget=backgroundSlot(i);bgPicker.launch(arrayOf("image/*"))}){Text(labels.getString(R.string.local_ui_image))};TextButton(onClick={File(filesDir,"bg"+backgroundSlot(i)).delete();bgRevision++}){Text(labels.getString(R.string.local_ui_remove))} } }
           if(panoramic){
-          Text(if(arabic)"قص الصورة البانورامية" else "Panorama crop")
+          Text(labels.getString(R.string.local_ui_panorama_crop))
           val preview = sharedBackground
           preview?.let{bmp->val cropped=remember(bmp,cropHeight,cropY){val h=(bmp.height*cropHeight).toInt().coerceIn(1,bmp.height);Bitmap.createBitmap(bmp,0,((bmp.height-h)*cropY).toInt(),bmp.width,h)};Image(cropped.asImageBitmap(),null,Modifier.fillMaxWidth().height(100.dp),contentScale=ContentScale.Fit)}
-          Text(if(arabic)"ارتفاع القص" else "Crop height");Slider(cropHeight,{cropHeight=it;prefs.edit().putFloat("cropHeight",it).apply()},valueRange=.15f..1f)
-          Text(if(arabic)"موضع القص" else "Crop position");Slider(cropY,{cropY=it;prefs.edit().putFloat("cropY",it).apply()})
+          Text(labels.getString(R.string.local_ui_crop_height));Slider(cropHeight,{cropHeight=it;prefs.edit().putFloat("cropHeight",it).apply()},valueRange=.15f..1f)
+          Text(labels.getString(R.string.local_ui_crop_position));Slider(cropY,{cropY=it;prefs.edit().putFloat("cropY",it).apply()})
          }
-          Text(if(arabic) "تعتيم الخلفية" else "Background dim")
+          Text(labels.getString(R.string.local_ui_background_dim))
          Slider(dim,{dim=it;prefs.edit().putFloat("bgDim",it).apply()})
-         Text(if(arabic) "تمويه الخلفية" else "Background blur")
+         Text(labels.getString(R.string.local_ui_background_blur))
          Slider(blur,{blur=it;prefs.edit().putFloat("bgBlur",it).apply()},valueRange=0f..24f)
          }
-         SettingsSection(if(arabic)"الخطوط" else "Typography"){
-          Text(if(arabic)"الخط الحالي" else "Current font",style=MaterialTheme.typography.labelLarge)
+         if (SettingsSectionKey.TYPOGRAPHY in visibleSettings)
+          SettingsSection(labels.getString(R.string.settings_typography)){
+          Text(labels.getString(R.string.local_ui_current_font),style=MaterialTheme.typography.labelLarge)
          Text(if(fontChoice==5&&activeFontLabel.isNotBlank())activeFontLabel else listOf("System","Serif","Sans","Monospace","El Messiri","Imported font")[fontChoice],style=MaterialTheme.typography.titleMedium)
-         OutlinedButton(onClick={licenseDialog=true},modifier=Modifier.fillMaxWidth()){Text(if(arabic)"استيراد خط OTF / TTF وتعيينه" else "Import OTF / TTF and apply")}
-         if(licenseDialog)AlertDialog(onDismissRequest={licenseDialog=false},title={Text(if(arabic)"ترخيص الخط" else "Font license")},text={Text(if(arabic)"استورد الخط فقط إذا كان لديك ترخيص يسمح باستخدامه في التطبيق. يُحفظ الخط محلياً على جهازك." else "Import only a font licensed for use in this app. It is stored locally on your device.")},confirmButton={TextButton(onClick={licenseDialog=false;fontPicker.launch(arrayOf("*/*"))}){Text(if(arabic)"لدي ترخيص • اختيار الخط" else "Licensed • Choose font")}},dismissButton={TextButton(onClick={licenseDialog=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
+         OutlinedButton(onClick={licenseDialog=true},modifier=Modifier.fillMaxWidth()){Text(labels.getString(R.string.local_ui_import_otf_ttf_and_apply))}
+         if(licenseDialog)AlertDialog(onDismissRequest={licenseDialog=false},title={Text(labels.getString(R.string.local_ui_font_license))},text={Text(labels.getString(R.string.local_ui_import_only_a_font_licensed_for_use_in_t))},confirmButton={TextButton(onClick={licenseDialog=false;fontPicker.launch(arrayOf("*/*"))}){Text(labels.getString(R.string.local_ui_licensed_choose_font))}},dismissButton={TextButton(onClick={licenseDialog=false}){Text(labels.getString(R.string.local_ui_cancel))}})
          if(fontImportStatus.isNotBlank())Text(fontImportStatus,style=MaterialTheme.typography.labelSmall)
          (if(arabic)listOf("النظام","نسخي","بسيط","أحادي","El Messiri")else listOf("System","Serif","Sans","Monospace","El Messiri")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==i,{fontChoice=i;prefs.edit().putInt("fontChoice",i).apply()});Text(n,fontFamily=family(i))}}
-         if(customFamily!=null)Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==5,{fontChoice=5;prefs.edit().putInt("fontChoice",5).apply()});Text(activeFontLabel.ifBlank{if(arabic)"الخط المستورد" else "Imported font"},fontFamily=customFamily)}
-         if(fontFiles.isNotEmpty())Text(if(arabic)"الخطوط المحفوظة على الجهاز" else "Locally saved fonts",style=MaterialTheme.typography.labelLarge)
-         fontFiles.forEachIndexed{i,f->val label=prefs.getString("fontLabel:"+f.name,null)?:(if(arabic)"خط مستورد " else "Imported font ")+(i+1);TextButton(onClick={scope.launch{val chosen=withContext(Dispatchers.IO){try{f.copyTo(File(filesDir,"custom-font.otf"),overwrite=true);loadCustomFont()}catch(e:Exception){null}};if(chosen!=null){customFamily=chosen;activeFontLabel=label;activeFontFile=f.name;fontChoice=5;prefs.edit().putInt("fontChoice",5).putString("activeFontLabel",label).putString("activeFontFile",f.name).apply()}}},modifier=Modifier.fillMaxWidth()){Text((if(activeFontFile==f.name&&fontChoice==5)"✓ " else "")+label)}}
+         if(customFamily!=null)Row(verticalAlignment=Alignment.CenterVertically){RadioButton(fontChoice==5,{fontChoice=5;prefs.edit().putInt("fontChoice",5).apply()});Text(activeFontLabel.ifBlank{labels.getString(R.string.local_ui_imported_font)},fontFamily=customFamily)}
+         if(fontFiles.isNotEmpty())Text(labels.getString(R.string.local_ui_locally_saved_fonts),style=MaterialTheme.typography.labelLarge)
+         fontFiles.forEachIndexed{i,f->val label=prefs.getString("fontLabel:"+f.name,null)?:(labels.getString(R.string.local_ui_imported_font_2))+(i+1);TextButton(onClick={scope.launch{val chosen=withContext(Dispatchers.IO){try{f.copyTo(File(filesDir,"custom-font.otf"),overwrite=true);loadCustomFont()}catch(e:Exception){null}};if(chosen!=null){customFamily=chosen;activeFontLabel=label;activeFontFile=f.name;fontChoice=5;prefs.edit().putInt("fontChoice",5).putString("activeFontLabel",label).putString("activeFontFile",f.name).apply()}}},modifier=Modifier.fillMaxWidth()){if (activeFontFile == f.name && fontChoice == 5) {
+          Icon(painterResource(R.drawable.ic_aqlam_check), labels.getString(R.string.action_current_font))
+          Spacer(Modifier.width(6.dp))
          }
-         SettingsSection(if(arabic)"البطاقات والمكتبة" else "Cards & library"){
-          Text(if(arabic)"استدارة البطاقات" else "Card corners");Slider(cardCorners,{cardCorners=it;prefs.edit().putFloat("cardCorners",it).apply()},valueRange=0f..30f)
-         Text(if(arabic)"حجم الأغلفة" else "Cover size")
+         Text(label)}}
+         }
+         if (SettingsSectionKey.LIBRARY in visibleSettings)
+          SettingsSection(labels.getString(R.string.settings_cards_library)){
+          Text(labels.getString(R.string.local_ui_card_corners));Slider(cardCorners,{cardCorners=it;prefs.edit().putFloat("cardCorners",it).apply()},valueRange=0f..30f)
+         Text(labels.getString(R.string.local_ui_cover_size))
          Slider(coverSize,{coverSize=it;prefs.edit().putFloat("coverSize",it).apply()},valueRange=90f..200f)
-         Text(if(arabic) "شفافية البطاقات" else "Card opacity")
+         Text(labels.getString(R.string.local_ui_card_opacity))
          Slider(value=opacity,onValueChange={opacity=it;prefs.edit().putFloat("opacity",it).apply()},valueRange=.15f..1f)
-          Row(verticalAlignment=Alignment.CenterVertically){Text(if(arabic)"عرض بطاقات الكتب" else "Book grid view",Modifier.weight(1f));Switch(grid,{grid=it;prefs.edit().putBoolean("grid",it).apply()})}
+          Row(verticalAlignment=Alignment.CenterVertically){Text(labels.getString(R.string.local_ui_book_grid_view),Modifier.weight(1f));Switch(grid,{grid=it;prefs.edit().putBoolean("grid",it).apply()})}
          }
-         SettingsSection(if(arabic)"الرئيسية والتأثيرات" else "Home & motion"){
-          OutlinedButton(onClick={homeSettings=true}){Text(if(arabic)"ترتيب أقسام الرئيسية" else "Arrange home sections")}
+         if (SettingsSectionKey.HOME in visibleSettings)
+          SettingsSection(labels.getString(R.string.settings_home_motion)){
+          OutlinedButton(onClick={homeSettings=true}){Text(labels.getString(R.string.local_ui_arrange_home_sections))}
          if(homeSettings)HomeOrderDialog(arabic,homeOrder,hiddenHome,{order,hidden->homeOrder=order;hiddenHome=hidden;prefs.edit().putString("homeOrder",JSONArray(order).toString()).putStringSet("hiddenHome",hidden).apply()},{homeSettings=false})
-          Row(verticalAlignment=Alignment.CenterVertically) { Text(if(arabic) "تأثيرات العنوان والتبويبات" else "Title and tab effects",Modifier.weight(1f));Switch(effects,{effects=it;prefs.edit().putBoolean("effects",it).apply()}) }
-          Text(if(arabic)"انتقال التبويبات" else "Tab transition")
+          Row(verticalAlignment=Alignment.CenterVertically) { Text(labels.getString(R.string.local_ui_title_and_tab_effects),Modifier.weight(1f));Switch(effects,{effects=it;prefs.edit().putBoolean("effects",it).apply()}) }
+          Text(labels.getString(R.string.local_ui_tab_transition))
          Row(Modifier.horizontalScroll(rememberScrollState())){(if(arabic)listOf("عادي","تلاشي","تكبير","انزلاق")else listOf("Normal","Fade","Scale","Slide")).forEachIndexed{i,n->FilterChip(tabEffect==i,{tabEffect=i;prefs.edit().putInt("tabEffect",i).apply()},{Text(n)})}}
-         Text(if(arabic)"تأثير العنوان" else "Title effect")
+         Text(labels.getString(R.string.local_ui_title_effect))
          (if(arabic)listOf("خط متحرك","تلاشي","نبض","موجة","ميلان","نقاط مضيئة","وهج")else listOf("Underline","Fade","Pulse","Wave","Tilt","Glowing dots","Glow")).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(titleStyle==i,{titleStyle=i;prefs.edit().putInt("titleStyle",i).apply()});Text(n)}}
          }
-         SettingsSection(if(arabic)"اللغة" else "Language"){
+         if (SettingsSectionKey.READER in visibleSettings) {
+          SettingsSection(labels.getString(R.string.settings_reader_preferences)) {
+           OutlinedButton(onClick = { readingPreferencesOpen = true }) {
+            Text(labels.getString(R.string.reader_settings_open))
+           }
+           ReadingReminderSettings(arabic)
+          }
+         }
+         if (SettingsSectionKey.LANGUAGE in visibleSettings)
+          SettingsSection(labels.getString(R.string.settings_language)){
           Row(verticalAlignment=Alignment.CenterVertically) { Text("العربية",Modifier.weight(1f)); Switch(arabic,{arabic=it;prefs.edit().putBoolean("arabic",it).apply()}) }
          }
-         SettingsSection(if (arabic) "الوصول إلى الكتب" else "Book access") {
+         if (SettingsSectionKey.BOOK_ACCESS in visibleSettings)
+          SettingsSection(labels.getString(R.string.settings_book_access)) {
           OutlinedButton(onClick = { chooseBookFolder.launch(null) }) {
-           Text(if (arabic) "اختيار مجلد كتب" else "Choose a book folder")
+           Text(labels.getString(R.string.local_ui_choose_a_book_folder))
           }
-          Text(if (arabic) "يستورد أقلام نسخاً من المجلدات التي تختارها فقط، ولا يغير الملفات الأصلية."
-          else "AQLAM imports copies from the folders you choose and leaves the original files untouched.")
+          Text(labels.getString(R.string.local_ui_aqlam_imports_copies_from_the_folders_yo))
           safFolders.forEach { folder ->
            Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
              Text(folder.name, maxLines = 2)
              if (!folder.granted) {
-              Text(if (arabic) "اختر المجلد مرة ثانية لاستعادة الوصول" else "Select the folder again to restore access")
+              Text(labels.getString(R.string.local_ui_select_the_folder_again_to_restore_acces))
              }
             }
             TextButton(onClick = { unlinkFolder(folder) }) {
-             Text(if (arabic) "فك الربط" else "Unlink")
+             Text(labels.getString(R.string.local_ui_unlink))
             }
            }
           }
           Row(verticalAlignment = Alignment.CenterVertically) {
-           Text(if (arabic) "فحص شامل للذاكرة (قديم)" else "Full storage scan (legacy)", Modifier.weight(1f))
+           Text(labels.getString(R.string.local_ui_full_storage_scan_legacy), Modifier.weight(1f))
            Switch(legacyStorage, onCheckedChange = { enabled ->
             legacyStorage = enabled
             prefs.edit().putBoolean("legacyStorageEnabled", enabled).apply()
@@ -1036,29 +1081,30 @@ class MainActivity : ComponentActivity() {
            })
           }
           if (legacyStorage && !allowed) TextButton(onClick = ::requestAccess) {
-           Text(if (arabic) "منح إذن الفحص الشامل" else "Grant full scan access")
+           Text(labels.getString(R.string.local_ui_grant_full_scan_access))
           }
          }
-         SettingsSection(if (arabic) "سجل الأخطاء" else "Error log") {
-          Text(if (arabic) "سجل محلي بلا أسماء الكتب أو مساراتها. لا يُرسل تلقائياً."
-          else "Stored locally without book names or paths. Nothing is sent automatically.")
+         if (SettingsSectionKey.ERROR_LOG in visibleSettings)
+          SettingsSection(labels.getString(R.string.settings_error_log)) {
+          Text(labels.getString(R.string.local_ui_stored_locally_without_book_names_or_pat))
           OutlinedButton(onClick = { exportErrorLog.launch("AQLAM-errors.txt") }) {
-           Text(if (arabic) "تصدير سجل الأخطاء" else "Export error log")
+           Text(labels.getString(R.string.local_ui_export_error_log))
           }
          }
-         SettingsSection(if(arabic)"النسخ الاحتياطي والاستعادة" else "Backup & restore"){
+         if (SettingsSectionKey.BACKUP in visibleSettings)
+          SettingsSection(labels.getString(R.string.settings_backup_restore)){
          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           OutlinedButton(
            onClick = { archiveSave.launch("AQLAM-backup.zip") },
            enabled = !archiveBusy,
            modifier = Modifier.weight(1f)
-          ) { Text(if (arabic) "نسخ احتياطي" else "Back up") }
+          ) { Text(labels.getString(R.string.local_ui_back_up)) }
           OutlinedButton(
            onClick = { archiveOpen.launch(arrayOf("application/zip", "application/json", "text/plain",
             "application/octet-stream")) },
            enabled = !archiveBusy,
            modifier = Modifier.weight(1f)
-          ) { Text(if (arabic) "استعادة نسخة" else "Restore") }
+          ) { Text(labels.getString(R.string.local_ui_restore_2)) }
          }
          if(archiveBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
          }
@@ -1066,15 +1112,15 @@ class MainActivity : ComponentActivity() {
          var shelfOrder by remember(shelfRevision) {
           mutableStateOf(loadPaths(prefs.getString("shelfOrder", "[]") ?: "[]"))
          }
-         val automatic=remember(visibleBooks,arabic,autoShelves,contentCategories,autoMode,bookLabels,recent){if(autoShelves)visibleBooks.groupBy{book->when(autoMode){1->formatOf(book).uppercase();2->bookAuthor(book).ifBlank{if(arabic)"مؤلف غير معروف" else "Unknown author"};3->when(readingStatus(book,recent)){1->if(arabic)"غير مقروءة" else "Unread";2->if(arabic)"قيد القراءة" else "Reading";else->if(arabic)"مقروءة" else "Finished"};else->contentCategories[book.path] ?: fallbackBookTopic(book.path, book.name, arabic)}}.map{(name,members)->Shelf("auto:"+autoMode+":"+name,name,members.map{it.path})}.sortedBy{it.name} else emptyList()}
+         val automatic=remember(visibleBooks,arabic,autoShelves,contentCategories,autoMode,bookLabels,recent){if(autoShelves)visibleBooks.groupBy{book->when(autoMode){1->formatOf(book).uppercase();2->bookAuthor(book).ifBlank{labels.getString(R.string.local_ui_unknown_author)};3->when(readingStatus(book,recent)){1->labels.getString(R.string.local_ui_unread);2->labels.getString(R.string.local_ui_reading);else->labels.getString(R.string.local_ui_finished)};else->contentCategories[book.path] ?: fallbackBookTopic(book.path, book.name, arabic)}}.map{(name,members)->Shelf("auto:"+autoMode+":"+name,name,members.map{it.path})}.sortedBy{it.name} else emptyList()}
          val allShown=shelves.filter{sh->sh.paths.isEmpty() || visibleBooks.any{it.path in sh.paths} || books.none{it.path in sh.paths}}+automatic
          val shown=allShown.sortedBy{sh->shelfOrder.indexOf(sh.id).let{if(it<0)Int.MAX_VALUE else it}}
          val shelfState=rememberLazyListState()
          LazyColumn(Modifier.weight(1f).clipToBounds(),state=shelfState,verticalArrangement=Arrangement.spacedBy(16.dp)) {
           item(key="shelf-header"){
            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            OutlinedButton(onClick={shelfName="";editShelf=Shelf(UUID.randomUUID().toString(),"",emptyList())},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=8.dp)){Text(if(arabic)"＋ رف جديد" else "+ New shelf",maxLines=1)}
-            FilterChip(selected=autoShelves,onClick={autoShelves=!autoShelves;prefs.edit().putBoolean("autoShelves",autoShelves).apply()},label={Text(if(arabic)"رفوف تلقائية" else "Auto shelves",maxLines=1)})
+            OutlinedButton(onClick={shelfName="";editShelf=Shelf(UUID.randomUUID().toString(),"",emptyList())},modifier=Modifier.weight(1f),contentPadding=PaddingValues(horizontal=8.dp)){Text(labels.getString(R.string.local_ui_new_shelf),maxLines=1)}
+            FilterChip(selected=autoShelves,onClick={autoShelves=!autoShelves;prefs.edit().putBoolean("autoShelves",autoShelves).apply()},label={Text(labels.getString(R.string.local_ui_auto_shelves),maxLines=1)})
            }
           }
           if(autoShelves)item(key="shelf-mode"){Row(Modifier.horizontalScroll(rememberScrollState())){(if(arabic)listOf("الموضوع","الصيغة","المؤلف","حالة القراءة")else listOf("Topic","Format","Author","Reading status")).forEachIndexed{i,label->FilterChip(autoMode==i,{autoMode=i;prefs.edit().putInt("autoMode",i).apply()},{Text(label)})}}}
@@ -1083,7 +1129,10 @@ class MainActivity : ComponentActivity() {
            Column(Modifier.zIndex(if(drag!=0f) 1f else 0f).graphicsLayer { translationY=drag }) {
             Row(verticalAlignment=Alignment.CenterVertically) {
              Text(shelf.name,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-             Text("↕",Modifier.pointerInput(shelf.id,shown,shelfOrder) { detectDragGesturesAfterLongPress(onDragStart={drag=0f},onDragCancel={drag=0f},onDragEnd={
+             Icon(
+              painterResource(R.drawable.ic_aqlam_drag_handle),
+              labels.getString(R.string.action_reorder_shelves),
+              Modifier.pointerInput(shelf.id,shown,shelfOrder) { detectDragGesturesAfterLongPress(onDragStart={drag=0f},onDragCancel={drag=0f},onDragEnd={
               val current=shelfState.layoutInfo.visibleItemsInfo.firstOrNull{it.key==shelf.id}
               val center=(current?.let{it.offset+it.size/2} ?: 0)+drag
               val target=shelfState.layoutInfo.visibleItemsInfo.filter{item->shown.any{it.id==item.key}}.minByOrNull{abs(it.offset+it.size/2-center)}?.key
@@ -1095,34 +1144,44 @@ class MainActivity : ComponentActivity() {
                prefs.edit().putString("shelfOrder",JSONArray(shelfOrder).toString()).apply()
               }
               drag=0f
-             }){change,amount->change.consume();drag+=amount.y} }.sizeIn(minWidth=48.dp,minHeight=48.dp).padding(12.dp),fontSize=23.sp)
+             }){change,amount->change.consume();drag+=amount.y} }.sizeIn(minWidth=48.dp,minHeight=48.dp).padding(12.dp)
+             )
              var options by remember { mutableStateOf(false) }
-             if(!shelf.id.startsWith("auto:")) Box { TextButton(onClick={options=true},modifier=Modifier.sizeIn(minWidth=56.dp,minHeight=56.dp)) { Text("⋮",fontSize=28.sp) }; DropdownMenu(options,{options=false}) {
-              DropdownMenuItem(text={Text(if(arabic)"إضافة كتب" else "Add books")},onClick={options=false;pickerShelf=shelf})
-              DropdownMenuItem(text={Text(if(favoriteShelf==shelf.id) { if(arabic) "إلغاء الرف المفضل" else "Unpin shelf" } else { if(arabic) "تعيين رف مفضل" else "Favorite shelf" })},onClick={options=false;favoriteShelf=if(favoriteShelf==shelf.id) "" else shelf.id;prefs.edit().putString("favoriteShelf",favoriteShelf).apply()})
-              DropdownMenuItem(text={Text(if(arabic) "إعادة تسمية" else "Rename")},onClick={options=false;shelfName=shelf.name;editShelf=shelf})
-              DropdownMenuItem(text={Text(if(arabic) "حذف الرف" else "Delete shelf")},onClick={options=false;removeShelf=shelf})
+             if(!shelf.id.startsWith("auto:")) Box { TextButton(onClick={options=true},modifier=Modifier.sizeIn(minWidth=56.dp,minHeight=56.dp)) {
+              Icon(painterResource(R.drawable.ic_aqlam_more_vert), labels.getString(R.string.action_shelf_options))
+             }; DropdownMenu(options,{options=false}) {
+              DropdownMenuItem(text={Text(labels.getString(R.string.local_ui_add_books))},onClick={options=false;pickerShelf=shelf})
+              DropdownMenuItem(text={Text(if(favoriteShelf==shelf.id) { labels.getString(R.string.local_ui_unpin_shelf) } else { labels.getString(R.string.local_ui_favorite_shelf) })},onClick={options=false;favoriteShelf=if(favoriteShelf==shelf.id) "" else shelf.id;prefs.edit().putString("favoriteShelf",favoriteShelf).apply()})
+              DropdownMenuItem(text={Text(labels.getString(R.string.local_ui_rename))},onClick={options=false;shelfName=shelf.name;editShelf=shelf})
+              DropdownMenuItem(text={Text(labels.getString(R.string.local_ui_delete_shelf))},onClick={options=false;removeShelf=shelf})
              } }
             }
             var shelfSort by remember(shelf.id){mutableIntStateOf(prefs.getInt("sort:"+shelf.id,0))}
             var shelfDesc by remember(shelf.id){mutableStateOf(prefs.getBoolean("desc:"+shelf.id,false))}
             Row(verticalAlignment=Alignment.CenterVertically){
-             if(!shelf.id.startsWith("auto:")) TextButton(onClick={pickerShelf=shelf}){Text(if(arabic)"+ كتب" else "+ Books")}
+             if(!shelf.id.startsWith("auto:")) TextButton(onClick={pickerShelf=shelf}){Text(labels.getString(R.string.local_ui_books))}
              SortChoice(arabic,shelfSort){shelfSort=it;prefs.edit().putInt("sort:"+shelf.id,it).apply()}
-             TextButton(onClick={shelfDesc=!shelfDesc;prefs.edit().putBoolean("desc:"+shelf.id,shelfDesc).apply()}){Text(if(shelfDesc)"↓" else "↑")}
+             TextButton(onClick={shelfDesc=!shelfDesc;prefs.edit().putBoolean("desc:"+shelf.id,shelfDesc).apply()}){
+              val drawable = if (shelfDesc) R.drawable.ic_aqlam_arrow_down else R.drawable.ic_aqlam_arrow_up
+              val description = if (shelfDesc) R.string.action_sort_descending else R.string.action_sort_ascending
+              Icon(painterResource(drawable), labels.getString(description))
+             }
             }
             var customOrder by remember(shelf.id, shelfRevision) {
              mutableStateOf(loadPaths(prefs.getString("bookOrder:" + shelf.id, "[]") ?: "[]"))
             }
             var manual by remember(shelf.id){mutableStateOf(prefs.getBoolean("manualBookOrder:"+shelf.id,false))}
             val members=if(manual)visibleBooks.filter{it.path in shelf.paths}.sortedBy{customOrder.indexOf(it.path).let{n->if(n<0)Int.MAX_VALUE else n}}else orderBooks(visibleBooks.filter { it.path in shelf.paths },shelfSort,shelfDesc)
-            if(members.isEmpty()) Text(if(arabic) "أضف كتباً من المكتبة" else "Add books from library")
+            if(members.isEmpty()) Text(labels.getString(R.string.local_ui_add_books_from_library))
             val rowState=androidx.compose.foundation.lazy.rememberLazyListState()
-            Row(verticalAlignment=Alignment.CenterVertically){FilterChip(manual,{manual=!manual;prefs.edit().putBoolean("manualBookOrder:"+shelf.id,manual).apply()},{Text(if(arabic)"ترتيب يدوي" else "Manual order")})}
+            Row(verticalAlignment=Alignment.CenterVertically){FilterChip(manual,{manual=!manual;prefs.edit().putBoolean("manualBookOrder:"+shelf.id,manual).apply()},{Text(labels.getString(R.string.local_ui_manual_order))})}
             LazyRow(state=rowState,horizontalArrangement=Arrangement.spacedBy(10.dp)) { items(members,key={it.path}) { book ->
              var dx by remember{mutableFloatStateOf(0f)}
              Column(Modifier.width(coverSize.dp).zIndex(if(dx!=0f)1f else 0f).graphicsLayer{translationX=dx}){
-              if(manual)Text("↔",Modifier.fillMaxWidth().pointerInput(book.path,members){detectDragGesturesAfterLongPress(onDragStart={dx=0f},onDragCancel={dx=0f},onDragEnd={
+              if(manual)Icon(
+               painterResource(R.drawable.ic_aqlam_drag_handle),
+               labels.getString(R.string.action_reorder_books),
+               Modifier.fillMaxWidth().heightIn(min = 48.dp).pointerInput(book.path,members){detectDragGesturesAfterLongPress(onDragStart={dx=0f},onDragCancel={dx=0f},onDragEnd={
                val from=members.indexOf(book);val current=rowState.layoutInfo.visibleItemsInfo.firstOrNull{it.key==book.path};val center=(current?.let{it.offset+it.size/2}?:0)+dx*(if(arabic)-1 else 1);val to=rowState.layoutInfo.visibleItemsInfo.minByOrNull{abs(it.offset+it.size/2-center)}?.index?:from
                if(from>=0&&to in members.indices&&from!=to){val ids=members.map{it.path}.toMutableList();ids.add(to,ids.removeAt(from));customOrder=ids+customOrder.filterNot{it in ids};prefs.edit().putString("bookOrder:"+shelf.id,JSONArray(customOrder).toString()).apply()};dx=0f
               }){change,amount->change.consume();dx+=amount.x}}.padding(8.dp))
@@ -1136,12 +1195,13 @@ class MainActivity : ComponentActivity() {
         } else {
          var menu by remember { mutableStateOf(false) }
          val header: @Composable () -> Unit = { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-         OutlinedTextField(libraryQuery,{libraryQuery=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text(if(arabic)"بحث بالاسم أو المحتوى" else "Search names or contents")},trailingIcon={if(libraryQuery.isNotEmpty())TextButton(onClick={libraryQuery=""}){Text("×")}})
+         OutlinedTextField(libraryQuery,{libraryQuery=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text(labels.getString(R.string.local_ui_search_names_or_contents))},trailingIcon={if(libraryQuery.isNotEmpty())TextButton(onClick={libraryQuery=""}){
+          Icon(painterResource(R.drawable.ic_aqlam_close), labels.getString(R.string.action_clear_search))
+         }})
          if (contentBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
          if (libraryQuery.isNotBlank() && pendingIndexCount > 0) {
           Text(
-           if (arabic) "تُستكمل فهرسة الكتب في الخلفية، وتظهر النتائج تدريجياً."
-           else "Books are being indexed in the background. Results will update.",
+           labels.getString(R.string.local_ui_books_are_being_indexed_in_the_backgroun),
            style = MaterialTheme.typography.labelSmall
           )
          }
@@ -1150,15 +1210,15 @@ class MainActivity : ComponentActivity() {
           TextButton(enabled=!checkingDuplicates,onClick={scope.launch{
            checkingDuplicates=true
            try{duplicatePaths=withContext(Dispatchers.IO){findDuplicates(books)};duplicatesOnly=true}finally{checkingDuplicates=false}
-          }}){Text(if(checkingDuplicates) (if(arabic)"جارٍ الفحص" else "Checking") else (if(arabic)"كشف المكررات" else "Find duplicates"))}
-          if(duplicatesOnly){Text("${duplicatePaths.size}");TextButton(onClick={duplicatesOnly=false}){Text(if(arabic)"عرض الكل" else "Show all")}}
+          }}){Text(if(checkingDuplicates) (labels.getString(R.string.local_ui_checking)) else (labels.getString(R.string.local_ui_find_duplicates)))}
+          if(duplicatesOnly){Text("${duplicatePaths.size}");TextButton(onClick={duplicatesOnly=false}){Text(labels.getString(R.string.local_ui_show_all))}}
          }
          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedButton(onClick = { chooseBookFolder.launch(null) }, modifier = Modifier.weight(1f)) {
-           Text(if (arabic) "اختيار مجلد" else "Choose folder")
+           Text(labels.getString(R.string.local_ui_choose_folder))
           }
           OutlinedButton(enabled = !busy, onClick = { scan(force = true) }, modifier = Modifier.weight(1f)) {
-           Text(if (arabic) "إعادة فحص" else "Rescan")
+           Text(labels.getString(R.string.local_ui_rescan))
           }
          }
          safResult?.let { result ->
@@ -1170,16 +1230,16 @@ class MainActivity : ComponentActivity() {
            )
           }
           if (result.limitReached) {
-           Text(if (arabic) "وصل الفحص إلى حدّ هذه الدفعة." else "The scan reached its current batch limit.")
+           Text(labels.getString(R.string.local_ui_the_scan_reached_its_current_batch_limit))
           }
          }
          if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
           Row {
            TextButton(onClick = { zipImport.launch("application/zip") }, modifier = Modifier.weight(1f)) {
-            Text(if (arabic) "استيراد كتب من ZIP" else "Import books from ZIP")
+            Text(labels.getString(R.string.local_ui_import_books_from_zip))
            }
            TextButton(onClick = { showTrash = true }, modifier = Modifier.weight(1f)) {
-            Text(if (arabic) "سلة المحذوفات" else "Trash")
+            Text(labels.getString(R.string.local_ui_trash))
            }
           }
           Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -1198,16 +1258,16 @@ class MainActivity : ComponentActivity() {
            TextButton(onClick = { moreFormats = !moreFormats }) {
             Text(
              if (moreFormats) {
-              if (arabic) "إخفاء الصيغ الأخرى" else "Hide other formats"
+              labels.getString(R.string.local_ui_hide_other_formats)
              } else {
-              if (arabic) "صيغ أخرى" else "Other formats"
+              labels.getString(R.string.local_ui_other_formats)
              }
             )
            }
            TextButton(onClick = {
             formats = BookFormats.defaults
             prefs.edit().putStringSet("formats", formats).apply()
-           }) { Text(if (arabic) "الافتراضي" else "Default") }
+           }) { Text(labels.getString(R.string.local_ui_default)) }
           }
           if (moreFormats) {
            Row(
@@ -1231,51 +1291,54 @@ class MainActivity : ComponentActivity() {
           }
           if (moreFormats || formats.any { it in BookFormats.pending }) {
            Text(
-            if (arabic) "* صيغة DJVU تحتاج إلى قارئ خارجي." else "* DJVU needs an external reader.",
+            labels.getString(R.string.local_ui_djvu_needs_an_external_reader),
             style = MaterialTheme.typography.labelSmall
            )
           }
-          val labels = if(arabic) listOf("الاسم","التاريخ","الحجم") else listOf("Name","Date","Size")
+          val sortLabels = if(arabic) listOf("الاسم","التاريخ","الحجم") else listOf("Name","Date","Size")
           Row(verticalAlignment=Alignment.CenterVertically) {
            Box {
-            OutlinedButton(onClick={menu=true}) { Text((if(arabic) "فرز: " else "Sort: ") + labels[sort]) }
+            OutlinedButton(onClick={menu=true}) { Text(labels.getString(R.string.local_ui_sort) + sortLabels[sort]) }
             DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
-             labels.forEachIndexed { i,label -> DropdownMenuItem(text={Text(label)},onClick={sort=i;menu=false;prefs.edit().putInt("sort",i).apply()}) }
+             sortLabels.forEachIndexed { i,label -> DropdownMenuItem(text={Text(label)},onClick={sort=i;menu=false;prefs.edit().putInt("sort",i).apply()}) }
             }
            }
-           TextButton(onClick={descending=!descending;prefs.edit().putBoolean("descending",descending).apply()}) { Text(if(descending) { if(arabic) "تنازلي ↓" else "Descending ↓" } else { if(arabic) "تصاعدي ↑" else "Ascending ↑" }) }
+           TextButton(onClick={descending=!descending;prefs.edit().putBoolean("descending",descending).apply()}) { Text(if(descending) { labels.getString(R.string.local_ui_descending) } else { labels.getString(R.string.local_ui_ascending) }) }
           }
-          if(books.isEmpty() && !busy) Text(if(arabic) "لم يتم العثور على كتب" else "No books found")
-          TextButton(onClick={grid=!grid;prefs.edit().putBoolean("grid",grid).apply()}) { Text(if(grid) { if(arabic) "عرض قائمة" else "List view" } else { if(arabic) "عرض بطاقات" else "Grid view" }) }
+          if(books.isEmpty() && !busy) Text(labels.getString(R.string.local_ui_no_books_found))
+          TextButton(onClick={grid=!grid;prefs.edit().putBoolean("grid",grid).apply()}) { Text(if(grid) { labels.getString(R.string.local_ui_list_view) } else { labels.getString(R.string.local_ui_grid_view) }) }
 
          } }
          if(page==0) {
           Text(if(arabic) "مكتبتك • ${visibleBooks.size} كتاب" else "Your library • ${visibleBooks.size} books",style=MaterialTheme.typography.titleLarge)
-          if(!allowed) Button(onClick={requestAccess()}){Text(if(arabic)"السماح بفحص الملفات" else "Allow file scanning")}
+          if(!allowed) Button(onClick={requestAccess()}){Text(labels.getString(R.string.local_ui_allow_file_scanning))}
           val byPath=remember(visibleBooks){visibleBooks.associateBy{it.path}}
           val current=recent.firstNotNullOfOrNull{byPath[it]}
           val pinned=shelves.firstOrNull{it.id==favoriteShelf}
           homeOrder.filterNot{it in hiddenHome}.forEach{section->key(section){
            when(section){
-            "stats"->ReadingStats(arabic,bg,opacity)
-            "current"->{Text(if(arabic)"متابعة القراءة" else "Continue reading",style=MaterialTheme.typography.titleLarge);if(current!=null){BookTile(current,false,opacity,Modifier.fillMaxWidth(),onLong={selected=current}){openReader(current)};Text((if(arabic)"آخر صفحة: " else "Last page: ")+(getSharedPreferences("reading",MODE_PRIVATE).getInt(current.path,0)+1))}else Text(if(arabic)"افتح كتاباً للبدء" else "Open a book to begin")}
-            "recent"->HomeRow(if(arabic)"آخر الكتب المقروءة" else "Recently read",recent.mapNotNull{byPath[it]},opacity,arabic,{openReader(it)},{selected=it})
-            "favorites"->HomeRow(if(arabic)"المفضلات" else "Favorites",visibleBooks.filter{it.path in favorites},opacity,arabic,{openReader(it)},{selected=it})
-            "shelf"->HomeRow((if(arabic)"الرف المفضل" else "Favorite shelf")+(pinned?.let{" • "+it.name}?:""),pinned?.paths?.mapNotNull{byPath[it]}?:emptyList(),opacity,arabic,{openReader(it)},{selected=it})
+            "stats" -> ReadingStats(arabic, bg, opacity) {
+             settingsQuery = labels.getString(R.string.settings_reader_preferences)
+             scope.launch { pager.animateScrollToPage(4) }
+            }
+            "current"->{Text(labels.getString(R.string.local_ui_continue_reading),style=MaterialTheme.typography.titleLarge);if(current!=null){BookTile(current,false,opacity,Modifier.fillMaxWidth(),onLong={selected=current}){openReader(current)};Text((labels.getString(R.string.local_ui_last_page))+(getSharedPreferences("reading",MODE_PRIVATE).getInt(current.path,0)+1))}else Text(labels.getString(R.string.local_ui_open_a_book_to_begin))}
+            "recent"->HomeRow(labels.getString(R.string.local_ui_recently_read),recent.mapNotNull{byPath[it]},opacity,arabic,{openReader(it)},{selected=it})
+            "favorites"->HomeRow(labels.getString(R.string.local_ui_favorites),visibleBooks.filter{it.path in favorites},opacity,arabic,{openReader(it)},{selected=it})
+            "shelf"->HomeRow((labels.getString(R.string.local_ui_favorite_shelf_2))+(pinned?.let{" • "+it.name}?:""),pinned?.paths?.mapNotNull{byPath[it]}?:emptyList(),opacity,arabic,{openReader(it)},{selected=it})
            };HorizontalDivider()
           }}
          } else {
           if(selection.isNotEmpty()){
-           Text((if(arabic)"المحدد: " else "Selected: ")+selection.size)
+           Text((labels.getString(R.string.local_ui_selected))+selection.size)
            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-            TextButton(onClick={selection=sorted.map{it.path}.toSet()}){Text(if(arabic)"الكل" else "All")}
-            TextButton(onClick={selection=emptySet()}){Text(if(arabic)"إلغاء" else "Cancel")}
-            TextButton(onClick={deleteBooks=true}){Text(if(arabic)"حذف" else "Delete")}
+            TextButton(onClick={selection=sorted.map{it.path}.toSet()}){Text(labels.getString(R.string.local_ui_all))}
+            TextButton(onClick={selection=emptySet()}){Text(labels.getString(R.string.local_ui_cancel))}
+            TextButton(onClick={deleteBooks=true}){Text(labels.getString(R.string.local_ui_delete))}
            }
            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-            TextButton(onClick={favorites=favorites+selection;prefs.edit().putStringSet("favorites",favorites).apply();selection=emptySet()}){Text(if(arabic)"مفضلة" else "Favorite")}
-            TextButton(onClick={moveShelf=false;bulkShelf=true}){Text(if(arabic)"إضافة لرف" else "Add to shelf")}
-            TextButton(onClick={moveShelf=true;bulkShelf=true}){Text(if(arabic)"نقل لرف" else "Move to shelf")}
+            TextButton(onClick={favorites=favorites+selection;prefs.edit().putStringSet("favorites",favorites).apply();selection=emptySet()}){Text(labels.getString(R.string.local_ui_favorite))}
+            TextButton(onClick={moveShelf=false;bulkShelf=true}){Text(labels.getString(R.string.local_ui_add_to_shelf))}
+            TextButton(onClick={moveShelf=true;bulkShelf=true}){Text(labels.getString(R.string.local_ui_move_to_shelf))}
            }
           }
           if(grid) LazyVerticalGrid(columns=GridCells.Adaptive(coverSize.dp),modifier=Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -1299,33 +1362,33 @@ class MainActivity : ComponentActivity() {
      onDismissRequest = { selected = null },
      title = { Text(book.name) },
      text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-     TextButton(onClick={selected=null;selection=setOf(book.path);scope.launch{pager.animateScrollToPage(1)}}){Text(if(arabic)"تحديد" else "Select")}
-     TextButton(onClick={selected=null;openReader(book)}) { Text(if(arabic) "فتح الكتاب" else "Open book") }
-     TextButton(onClick={favorites=if(book.path in favorites) favorites-book.path else favorites+book.path;prefs.edit().putStringSet("favorites",favorites).apply();selected=null}) { Text(if(book.path in favorites) { if(arabic) "إزالة من المفضلة" else "Remove favorite" } else { if(arabic) "إضافة للمفضلة" else "Add favorite" }) }
-     TextButton(onClick={selected=null;addToShelf=book}) { Text(if(arabic) "إضافة أو إزالة من رف" else "Manage shelves") }
-     TextButton(onClick={selected=null;metadataBook=book}){Text(if(arabic)"تعديل العنوان والمؤلف والغلاف" else "Edit title, author and cover")}
-     TextButton(onClick={selected=null;info=book}) { Text(if(arabic) "معلومات الملف" else "File information") }
+     TextButton(onClick={selected=null;selection=setOf(book.path);scope.launch{pager.animateScrollToPage(1)}}){Text(labels.getString(R.string.local_ui_select))}
+     TextButton(onClick={selected=null;openReader(book)}) { Text(labels.getString(R.string.local_ui_open_book)) }
+     TextButton(onClick={favorites=if(book.path in favorites) favorites-book.path else favorites+book.path;prefs.edit().putStringSet("favorites",favorites).apply();selected=null}) { Text(if(book.path in favorites) { labels.getString(R.string.local_ui_remove_favorite) } else { labels.getString(R.string.local_ui_add_favorite) }) }
+     TextButton(onClick={selected=null;addToShelf=book}) { Text(labels.getString(R.string.local_ui_manage_shelves)) }
+     TextButton(onClick={selected=null;metadataBook=book}){Text(labels.getString(R.string.local_ui_edit_title_author_and_cover))}
+     TextButton(onClick={selected=null;info=book}) { Text(labels.getString(R.string.local_ui_file_information)) }
      TextButton(onClick = {
       selected = null
       selection = setOf(book.path)
       deleteBooks = true
      }) {
-      Text(if (arabic) "حذف الكتاب" else "Delete book")
+      Text(labels.getString(R.string.local_ui_delete_book))
      }
-    }},confirmButton={TextButton(onClick={selected=null}) { Text(if(arabic) "إغلاق" else "Close") }}) }
+    }},confirmButton={TextButton(onClick={selected=null}) { Text(labels.getString(R.string.local_ui_close)) }}) }
     pickerShelf?.let { shelf ->
      var chosen by remember(shelf.id){mutableStateOf(shelf.paths.toSet())}
      var search by remember {mutableStateOf("")}
      var order by remember {mutableIntStateOf(0)}
-     AlertDialog(onDismissRequest={pickerShelf=null},title={Text(if(arabic)"اختيار كتب للرف" else "Choose shelf books")},text={Column {
-      OutlinedTextField(search,{search=it},singleLine=true,label={Text(if(arabic)"بحث" else "Search")})
+     AlertDialog(onDismissRequest={pickerShelf=null},title={Text(labels.getString(R.string.local_ui_choose_shelf_books))},text={Column {
+      OutlinedTextField(search,{search=it},singleLine=true,label={Text(labels.getString(R.string.local_ui_search))})
       SortChoice(arabic,order){order=it}
       val candidates=orderBooks(books.filter{it.name.contains(search,true)},order,false)
-      TextButton(onClick={chosen=chosen+candidates.map{it.path}}){Text(if(arabic)"تحديد الكل" else "Select all")}
+      TextButton(onClick={chosen=chosen+candidates.map{it.path}}){Text(labels.getString(R.string.local_ui_select_all))}
       LazyColumn(Modifier.heightIn(max=320.dp)){items(candidates,key={it.path}){book->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(book.path in chosen,{chosen=if(it)chosen+book.path else chosen-book.path});Text(book.name,Modifier.weight(1f),maxLines=2)}}}
-     }},confirmButton={TextButton(onClick={saveShelves(shelves.map{if(it.id==shelf.id)it.copy(paths=chosen.toList()) else it});pickerShelf=null}){Text(if(arabic)"حفظ" else "Save")}},dismissButton={TextButton(onClick={pickerShelf=null}){Text(if(arabic)"إلغاء" else "Cancel")}})
+     }},confirmButton={TextButton(onClick={saveShelves(shelves.map{if(it.id==shelf.id)it.copy(paths=chosen.toList()) else it});pickerShelf=null}){Text(labels.getString(R.string.local_ui_save))}},dismissButton={TextButton(onClick={pickerShelf=null}){Text(labels.getString(R.string.local_ui_cancel))}})
     }
-    if(bulkShelf) AlertDialog(onDismissRequest={bulkShelf=false},title={Text(if(arabic)"اختيار الرف" else "Choose shelf")},text={Column(Modifier.verticalScroll(rememberScrollState())){if(shelves.isEmpty())Text(if(arabic)"أنشئ رفاً أولاً" else "Create a shelf first");shelves.forEach{shelf->TextButton(onClick={saveShelves(shelves.map{if(it.id==shelf.id)it.copy(paths=(it.paths+selection).distinct()) else if(moveShelf)it.copy(paths=it.paths.filterNot{p->p in selection}) else it});selection=emptySet();bulkShelf=false}){Text(shelf.name)}}}},confirmButton={TextButton(onClick={bulkShelf=false}){Text(if(arabic)"إلغاء" else "Cancel")}})
+    if(bulkShelf) AlertDialog(onDismissRequest={bulkShelf=false},title={Text(labels.getString(R.string.local_ui_choose_shelf))},text={Column(Modifier.verticalScroll(rememberScrollState())){if(shelves.isEmpty())Text(labels.getString(R.string.local_ui_create_a_shelf_first));shelves.forEach{shelf->TextButton(onClick={saveShelves(shelves.map{if(it.id==shelf.id)it.copy(paths=(it.paths+selection).distinct()) else if(moveShelf)it.copy(paths=it.paths.filterNot{p->p in selection}) else it});selection=emptySet();bulkShelf=false}){Text(shelf.name)}}}},confirmButton={TextButton(onClick={bulkShelf=false}){Text(labels.getString(R.string.local_ui_cancel))}})
     if (deleteBooks) {
      val targets = remember(selection, books) { books.filter { it.path in selection } }
      val total = targets.fold(0L) { bytes, book ->
@@ -1339,8 +1402,8 @@ class MainActivity : ComponentActivity() {
       },
       title = {
        Text(if (confirmPermanent) {
-        if (arabic) "حذف نهائي؟" else "Delete permanently?"
-       } else if (arabic) "حذف الكتب المحددة؟" else "Remove selected books?")
+        labels.getString(R.string.local_ui_delete_permanently)
+       } else labels.getString(R.string.local_ui_remove_selected_books))
       },
       text = {
        LazyColumn(Modifier.heightIn(max = 290.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1351,13 +1414,12 @@ class MainActivity : ComponentActivity() {
         items(targets, key = { it.path }) { book -> Text(displayTitle(book), maxLines = 2) }
         item {
          Text(if (confirmPermanent) {
-          if (arabic) "ما تقدر تستعيد الملفات بعد الحذف النهائي." else "Permanently deleted files cannot be restored."
-         } else if (arabic) "تقدر تستعيد الكتب من السلة خلال 30 يوم."
-         else "You can recover books from Trash for 30 days.")
+          labels.getString(R.string.local_ui_permanently_deleted_files_cannot_be_rest)
+         } else labels.getString(R.string.local_ui_you_can_recover_books_from_trash_for_30))
         }
         if (!confirmPermanent) item {
          TextButton(onClick = { confirmPermanent = true }) {
-          Text(if (arabic) "خيارات الحذف النهائي" else "Delete permanently instead")
+          Text(labels.getString(R.string.local_ui_delete_permanently_instead))
          }
         }
        }
@@ -1367,34 +1429,34 @@ class MainActivity : ComponentActivity() {
         removeBooks(targets, moveToTrash = !confirmPermanent)
        }) {
         Text(if (confirmPermanent) {
-         if (arabic) "حذف نهائي" else "Delete permanently"
-        } else if (arabic) "نقل للسلة" else "Move to trash")
+         labels.getString(R.string.local_ui_delete_permanently_2)
+        } else labels.getString(R.string.local_ui_move_to_trash))
        }
       },
       dismissButton = {
        TextButton(onClick = {
         if (confirmPermanent) confirmPermanent = false else deleteBooks = false
-       }) { Text(if (arabic) "إلغاء" else "Cancel") }
+       }) { Text(labels.getString(R.string.local_ui_cancel)) }
       }
      )
     }
     if (showTrash) {
      AlertDialog(
       onDismissRequest = { if (!fileActionBusy) showTrash = false },
-      title = { Text(if (arabic) "سلة المحذوفات" else "Trash") },
+      title = { Text(labels.getString(R.string.local_ui_trash)) },
       text = {
        LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (trashEntries.isEmpty()) item { Text(if (arabic) "السلة فارغة" else "Trash is empty") }
+        if (trashEntries.isEmpty()) item { Text(labels.getString(R.string.local_ui_trash_is_empty)) }
         items(trashEntries, key = { it.id }) { item ->
          Column {
           Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 2)
           Text(android.text.format.Formatter.formatFileSize(this@MainActivity, item.size))
           Row {
            TextButton(enabled = !fileActionBusy, onClick = { restoreTrashedBook(item) }) {
-            Text(if (arabic) "استعادة" else "Restore")
+            Text(labels.getString(R.string.local_ui_restore))
            }
            TextButton(enabled = !fileActionBusy, onClick = { trashDelete = item }) {
-            Text(if (arabic) "حذف نهائي" else "Delete permanently")
+            Text(labels.getString(R.string.local_ui_delete_permanently_2))
            }
           }
           HorizontalDivider()
@@ -1404,7 +1466,7 @@ class MainActivity : ComponentActivity() {
       },
       confirmButton = {
        TextButton(enabled = !fileActionBusy, onClick = { showTrash = false }) {
-        Text(if (arabic) "إغلاق" else "Close")
+        Text(labels.getString(R.string.local_ui_close))
        }
       }
      )
@@ -1412,28 +1474,28 @@ class MainActivity : ComponentActivity() {
     trashDelete?.let { item ->
      AlertDialog(
       onDismissRequest = { trashDelete = null },
-      title = { Text(if (arabic) "حذف الكتاب نهائياً؟" else "Permanently delete this book?") },
+      title = { Text(labels.getString(R.string.local_ui_permanently_delete_this_book)) },
       text = { Text(item.name) },
       confirmButton = {
        TextButton(onClick = { deleteTrashedBook(item) }) {
-        Text(if (arabic) "حذف نهائي" else "Delete permanently")
+        Text(labels.getString(R.string.local_ui_delete_permanently_2))
        }
       },
       dismissButton = {
-       TextButton(onClick = { trashDelete = null }) { Text(if (arabic) "إلغاء" else "Cancel") }
+       TextButton(onClick = { trashDelete = null }) { Text(labels.getString(R.string.local_ui_cancel)) }
       }
      )
     }
     if(operationMessage.isNotEmpty()) AlertDialog(onDismissRequest={operationMessage=""},text={Text(operationMessage)},confirmButton={TextButton(onClick={operationMessage=""}){Text("OK")}})
-    addToShelf?.let { book -> AlertDialog(onDismissRequest={addToShelf=null},title={Text(if(arabic) "اختيار الرفوف" else "Choose shelves")},text={Column(Modifier.verticalScroll(rememberScrollState())) {
+    addToShelf?.let { book -> AlertDialog(onDismissRequest={addToShelf=null},title={Text(labels.getString(R.string.local_ui_choose_shelves))},text={Column(Modifier.verticalScroll(rememberScrollState())) {
      shelves.forEach { shelf -> Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked=book.path in shelf.paths,onCheckedChange={ checked -> saveShelves(shelves.map { if(it.id==shelf.id) it.copy(paths=if(checked) (it.paths+book.path).distinct() else it.paths-book.path) else it }) });Text(shelf.name) } }
-     if(shelves.isEmpty()) Text(if(arabic) "أنشئ رفاً أولاً" else "Create a shelf first")
-    }},confirmButton={TextButton(onClick={addToShelf=null}){Text(if(arabic) "تم" else "Done")}}) }
-    editShelf?.let { shelf -> AlertDialog(onDismissRequest={editShelf=null},title={Text(if(arabic) "اسم الرف" else "Shelf name")},text={OutlinedTextField(shelfName,{shelfName=it},singleLine=true)},confirmButton={TextButton(enabled=shelfName.isNotBlank(),onClick={val updated=shelf.copy(name=shelfName.trim());saveShelves(if(shelves.any { it.id==shelf.id }) shelves.map { if(it.id==shelf.id) updated else it } else shelves+updated);editShelf=null}){Text(if(arabic) "حفظ" else "Save")}}) }
+     if(shelves.isEmpty()) Text(labels.getString(R.string.local_ui_create_a_shelf_first))
+    }},confirmButton={TextButton(onClick={addToShelf=null}){Text(labels.getString(R.string.local_ui_done))}}) }
+    editShelf?.let { shelf -> AlertDialog(onDismissRequest={editShelf=null},title={Text(labels.getString(R.string.local_ui_shelf_name))},text={OutlinedTextField(shelfName,{shelfName=it},singleLine=true)},confirmButton={TextButton(enabled=shelfName.isNotBlank(),onClick={val updated=shelf.copy(name=shelfName.trim());saveShelves(if(shelves.any { it.id==shelf.id }) shelves.map { if(it.id==shelf.id) updated else it } else shelves+updated);editShelf=null}){Text(labels.getString(R.string.local_ui_save))}}) }
     removeShelf?.let { shelf ->
      AlertDialog(
       onDismissRequest = { removeShelf = null },
-      title = { Text(if (arabic) "حذف الرف فقط؟" else "Delete shelf only?") },
+      title = { Text(labels.getString(R.string.local_ui_delete_shelf_only)) },
       confirmButton = {
        TextButton(onClick = {
         removeShelf = null
@@ -1447,10 +1509,10 @@ class MainActivity : ComponentActivity() {
           reportFileError("Could not remove shelf data", e)
          }
         }
-       }) { Text(if (arabic) "حذف" else "Delete") }
+       }) { Text(labels.getString(R.string.local_ui_delete)) }
       },
       dismissButton = {
-       TextButton(onClick = { removeShelf = null }) { Text(if (arabic) "إلغاء" else "Cancel") }
+       TextButton(onClick = { removeShelf = null }) { Text(labels.getString(R.string.local_ui_cancel)) }
       }
      )
     }
@@ -1676,6 +1738,7 @@ class MainActivity : ComponentActivity() {
  }
 
  @Composable private fun ReaderScreen(book:BookEntry,arabic:Boolean,close:()->Unit) {
+  val readerLabels = aqlamResources(arabic)
   val stats=getSharedPreferences("reading_stats",MODE_PRIVATE)
   var lastInteraction by remember(book.path) { mutableStateOf<Long?>(null) }
   fun recordInteraction() {
@@ -1756,10 +1819,10 @@ class MainActivity : ComponentActivity() {
    }
    AlertDialog(
     onDismissRequest = { speechProblem = null },
-    title = { Text(if (arabic) "القراءة الصوتية" else "Read aloud") },
+    title = { Text(readerLabels.getString(R.string.local_reader_read_aloud)) },
     text = { Text(message) },
     confirmButton = {
-     TextButton(onClick = { speechProblem = null }) { Text(if (arabic) "تم" else "OK") }
+     TextButton(onClick = { speechProblem = null }) { Text(readerLabels.getString(R.string.local_reader_ok)) }
     }
    )
   }
@@ -1777,31 +1840,41 @@ class MainActivity : ComponentActivity() {
   var dual by remember{mutableStateOf(prefs.getBoolean("spreadExplicit",false))}
   var readerFamily by remember{mutableIntStateOf(prefs.getInt("readerFamily",4).coerceIn(0,5))}
   val paperColor=when(paper){1->Color(0xFFF5E8CD);2->Color(0xFF16191D);3->Color(0xFFDFE9D9);else->MaterialTheme.colorScheme.surface}
-  val inkColor=when(paper){1,3->Color(0xFF302C24);2->Color(0xFFD5D0C4);else->MaterialTheme.colorScheme.onSurface}
-  if(readerSettings) AlertDialog(onDismissRequest={readerSettings=false},title={Text(if(arabic)"إعدادات القراءة" else "Reading settings")},text={Column(Modifier.verticalScroll(rememberScrollState())){
-   Text((if(arabic)"حجم الخط: " else "Font size: ")+fontSize.toInt())
-   Slider(fontSize,{fontSize=it;prefs.edit().putFloat("readerFont",it).apply()},valueRange=12f..36f)
-   Text((if(arabic)"تباعد الأسطر: " else "Line spacing: ")+((spacing*10).toInt()/10f))
-   Slider(spacing,{spacing=it;prefs.edit().putFloat("readerSpacing",it).apply()},valueRange=1.1f..2.2f)
-   Text((if(arabic)"الهوامش: " else "Margins: ")+margin.toInt())
-   Slider(margin,{margin=it;prefs.edit().putFloat("readerMargin",it).apply()},valueRange=4f..32f)
-   Text(if(arabic)"سطوع الشاشة" else "Screen brightness")
-   Slider(brightness.coerceAtLeast(.05f),{brightness=it;prefs.edit().putFloat("brightness",it).apply()},valueRange=.05f..1f)
-   TextButton(onClick={brightness=-1f;prefs.edit().putFloat("brightness",-1f).apply()}){Text(if(arabic)"سطوع النظام" else "System brightness")}
-   Text(if(arabic)"دفء الشاشة" else "Screen warmth");Slider(warmth,{warmth=it;prefs.edit().putFloat("warmth",it).apply()},valueRange=0f.. .35f)
-   Text(if(arabic)"شفافية الأدوات" else "Controls opacity");Slider(toolOpacity,{toolOpacity=it;prefs.edit().putFloat("toolOpacity",it).apply()},valueRange=.45f..1f)
-   Text(if(arabic)"هامش الأدوات" else "Controls inset");Slider(toolSize,{toolSize=it;prefs.edit().putFloat("toolSize",it).apply()},valueRange=4f..28f)
-   if(pdf)Row(verticalAlignment=Alignment.CenterVertically){Switch(continuous,{continuous=it;prefs.edit().putBoolean("continuous",it).apply()});Text(if(arabic)"تمرير مستمر للصفحات المصورة" else "Continuous image pages")}
-   Text(if(arabic)"عدد الصفحات في العرض الأفقي" else "Pages in landscape")
-   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    FilterChip(!dual,{dual=false;prefs.edit().putBoolean("spreadExplicit",false).apply()},{Text(if(arabic)"صفحة واحدة" else "One page")})
-    FilterChip(dual,{dual=true;vertical=false;prefs.edit().putBoolean("spreadExplicit",true).putBoolean("vertical",false).apply()},{Text(if(arabic)"صفحتان" else "Two pages")})
-   }
-   ((if(arabic)listOf("خط النظام","نسخي","بسيط","أحادي","El Messiri")else listOf("System","Serif","Sans","Monospace","El Messiri"))+if(customFamily!=null)listOf(if(arabic)"الخط المستورد" else "Imported font")else emptyList()).forEachIndexed{i,n->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(readerFamily==i,{readerFamily=i;prefs.edit().putInt("readerFamily",i).apply()});Text(n)}}
-   Text(if(arabic)"لون الورق" else "Paper color")
-   (if(arabic)listOf("حسب الثيم","ورقي دافئ","ليلي","أخضر هادئ")else listOf("Theme","Sepia","Night","Soft green")).forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(paper==i,{paper=i;prefs.edit().putInt("readerPaper",i).apply()});Text(label)}}
-   if(pdf)Text(if(arabic)"حجم الخط والتباعد والهوامش للكتب النصية فقط" else "Font size, spacing and margins apply to text books only")
-  }},confirmButton={TextButton(onClick={readerSettings=false}){Text(if(arabic)"تم" else "Done")}})
+  val preferredInk = when (paper) {
+   1, 3 -> Color(0xFF302C24)
+   2 -> Color(0xFFD5D0C4)
+   else -> MaterialTheme.colorScheme.onSurface
+  }
+  val inkColor = aqlamReadableColor(preferredInk, paperColor)
+  if (readerSettings) {
+   AlertDialog(
+    onDismissRequest = { readerSettings = false },
+    title = { Text(readerLabels.getString(R.string.settings_reader_preferences)) },
+    text = {
+     Column(Modifier.verticalScroll(rememberScrollState())) {
+      ReaderPreferencesPanel(arabic, prefs, showImageControls = pdf) {
+       fontSize = prefs.getFloat("readerFont", 18f)
+       spacing = prefs.getFloat("readerSpacing", 1.5f)
+       margin = prefs.getFloat("readerMargin", 12f)
+       brightness = prefs.getFloat("brightness", -1f)
+       warmth = prefs.getFloat("warmth", 0f)
+       toolOpacity = prefs.getFloat("toolOpacity", .95f)
+       toolSize = prefs.getFloat("toolSize", 10f)
+       continuous = prefs.getBoolean("continuous", false)
+       dual = prefs.getBoolean("spreadExplicit", false)
+       vertical = prefs.getBoolean("vertical", false)
+       readerFamily = prefs.getInt("readerFamily", 4).coerceIn(0, 5)
+       paper = prefs.getInt("readerPaper", 0).coerceIn(0, 3)
+      }
+     }
+    },
+    confirmButton = {
+     TextButton(onClick = { readerSettings = false }) {
+      Text(readerLabels.getString(R.string.reader_settings_done))
+     }
+    },
+   )
+  }
   var retry by remember(book.path){mutableIntStateOf(0)}
   val count by produceState(-1,book.path,retry) { value=-1;value=if(pdf)withContext(Dispatchers.IO){render(0,32).second}else 0 }
   val readerContent by produceState<ReaderContent?>(null, book.path, retry) {
@@ -1891,14 +1964,14 @@ class MainActivity : ComponentActivity() {
      }
     }
    }
-   if((pdf&&count<0)||(!pdf&&content==null))Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally){CircularProgressIndicator();Text(if(arabic)"جارٍ فتح الكتاب" else "Opening book");TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")}}
+   if((pdf&&count<0)||(!pdf&&content==null))Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally){CircularProgressIndicator();Text(readerLabels.getString(R.string.local_reader_opening_book));TextButton(onClick=close){Text(readerLabels.getString(R.string.local_reader_back))}}
    else if ((pdf && count == 0) || (!pdf && content.isNullOrBlank())) {
     Column(Modifier.align(Alignment.Center).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
      Text(readerProblem(readerContent?.problem, arabic))
      ExternalBookButton(book, arabic)
      Row {
-      TextButton(onClick = { retry++ }) { Text(if (arabic) "إعادة المحاولة" else "Retry") }
-      TextButton(onClick = close) { Text(if (arabic) "رجوع" else "Back") }
+      TextButton(onClick = { retry++ }) { Text(readerLabels.getString(R.string.local_reader_retry)) }
+      TextButton(onClick = close) { Text(readerLabels.getString(R.string.local_reader_back)) }
      }
      if (epub) TextButton(onClick = { richEpub = true }) { Text("EPUB") }
     }
@@ -1906,13 +1979,13 @@ class MainActivity : ComponentActivity() {
    else if (!pdf && pagination == null) {
     Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
      if (paginationError) {
-      Text(if (arabic) "تعذّر ترتيب صفحات الكتاب" else "Could not lay out the book")
-      TextButton(onClick = { retry++ }) { Text(if (arabic) "إعادة المحاولة" else "Retry") }
+      Text(readerLabels.getString(R.string.local_reader_could_not_lay_out_the_book))
+      TextButton(onClick = { retry++ }) { Text(readerLabels.getString(R.string.local_reader_retry)) }
      } else {
       CircularProgressIndicator()
-      Text(if (arabic) "جارٍ ترتيب صفحات الكتاب" else "Laying out pages")
+      Text(readerLabels.getString(R.string.local_reader_laying_out_pages))
      }
-     TextButton(onClick = close) { Text(if (arabic) "رجوع" else "Back") }
+     TextButton(onClick = close) { Text(readerLabels.getString(R.string.local_reader_back)) }
     }
    }
    else key(pagination) {
@@ -2038,12 +2111,12 @@ class MainActivity : ComponentActivity() {
     val markColors=listOf(Color(0xFFFFC04D),Color(0xFF70D6B4),Color(0xFFFF8CB4),Color(0xFF70B9FF))
     
     if(toolsOpen) BookTools(arabic,book.name,chunks[state.currentPage.coerceIn(0,chunks.lastIndex)],{toolsOpen=false})
-    if(highlightOpen)AlertDialog(onDismissRequest={highlightOpen=false},title={Text(if(arabic)"تظليل عبارة" else "Highlight phrase")},text={Column{
+    if(highlightOpen)AlertDialog(onDismissRequest={highlightOpen=false},title={Text(readerLabels.getString(R.string.local_reader_highlight_phrase))},text={Column{
      OutlinedTextField(highlight,{highlight=it})
-     TextButton(onClick={val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;highlight=clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty().take(500)}){Text(if(arabic)"تظليل النص المنسوخ" else "Use copied text")}
+     TextButton(onClick={val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;highlight=clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty().take(500)}){Text(readerLabels.getString(R.string.local_reader_use_copied_text))}
      Row{markColors.forEachIndexed{i,c->FilterChip(markColor==i,{markColor=i},{Box(Modifier.size(18.dp).background(c,RoundedCornerShape(4.dp)))})}}
-    }},confirmButton={TextButton(enabled=highlight.isNotBlank(),onClick={highlights=highlights+(highlight.trim().take(500) to markColor);ReaderExtras.saveHighlights(prefs,book.path,highlights);highlight="";highlightOpen=false}){Text(if(arabic)"حفظ" else "Save")}})
-    if(annotationOpen)AlertDialog(onDismissRequest={annotationOpen=false},title={Text(if(arabic)"العلامات والملاحظات والتظليل" else "Annotations")},text={LazyColumn(Modifier.heightIn(max=380.dp)){
+    }},confirmButton={TextButton(enabled=highlight.isNotBlank(),onClick={highlights=highlights+(highlight.trim().take(500) to markColor);ReaderExtras.saveHighlights(prefs,book.path,highlights);highlight="";highlightOpen=false}){Text(readerLabels.getString(R.string.local_reader_save))}})
+    if(annotationOpen)AlertDialog(onDismissRequest={annotationOpen=false},title={Text(readerLabels.getString(R.string.local_reader_annotations))},text={LazyColumn(Modifier.heightIn(max=380.dp)){
      items(passages) { entry ->
       val absolute = if (pdf) null else PassageStore.verifiedAbsoluteStart(text, entry)
       val target = absolute?.let { layout?.pageAt(it) } ?: entry.page.takeIf { pdf }
@@ -2061,7 +2134,9 @@ class MainActivity : ComponentActivity() {
        TextButton(onClick = {
         passages = passages.filterNot { it.id == entry.id }
         PassageStore.save(prefs, book.path, passages)
-       }) { Text("×") }
+       }) {
+        Icon(painterResource(R.drawable.ic_aqlam_close), readerLabels.getString(R.string.action_remove_annotation))
+       }
       }
      }
      items(highlights.entries.toList()) { entry ->
@@ -2070,7 +2145,9 @@ class MainActivity : ComponentActivity() {
        TextButton(onClick = {
         highlights = highlights - entry.key
         ReaderExtras.saveHighlights(prefs, book.path, highlights)
-       }) { Text("×") }
+       }) {
+        Icon(painterResource(R.drawable.ic_aqlam_close), readerLabels.getString(R.string.action_remove_annotation))
+       }
       }
      }
      items(markers.toList()) { mark ->
@@ -2079,7 +2156,7 @@ class MainActivity : ComponentActivity() {
        readerScope.launch { jump(target, mark.page.takeUnless { pdf }) }
        annotationOpen = false
       }) {
-       Text((if (arabic) "علامة صفحة " else "Bookmark ") + (target + 1))
+       Text((readerLabels.getString(R.string.local_reader_bookmark)) + (target + 1))
       }
      }
      items(notes.entries.toList()) { (offset, value) ->
@@ -2089,20 +2166,20 @@ class MainActivity : ComponentActivity() {
        annotationOpen = false
       }) { Text("${target + 1} • $value") }
      }
-    }},confirmButton={TextButton(onClick={annotationOpen=false}){Text(if(arabic)"إغلاق" else "Close")}})
+    }},confirmButton={TextButton(onClick={annotationOpen=false}){Text(readerLabels.getString(R.string.local_reader_close))}})
     val pdfMatches by produceState<List<Int>?>(null,query,searchOpen,book.path){value=null;if(pdf&&!comic&&searchOpen&&query.isNotBlank()&&Build.VERSION.SDK_INT>=35){kotlinx.coroutines.delay(350);value=withContext(Dispatchers.IO){ReaderExtras.pdfMatches(book.path,query)}}else value=emptyList()}
 
-    if(searchOpen)AlertDialog(onDismissRequest={searchOpen=false},title={Text(if(arabic)"بحث في الكتاب" else "Search book")},text={Column{
-     OutlinedTextField(query,{query=it},singleLine=true,label={Text(if(arabic)"كلمة البحث" else "Search term")})
+    if(searchOpen)AlertDialog(onDismissRequest={searchOpen=false},title={Text(readerLabels.getString(R.string.local_reader_search_book))},text={Column{
+     OutlinedTextField(query,{query=it},singleLine=true,label={Text(readerLabels.getString(R.string.local_reader_search_term))})
      val matches = if (pdf) pdfMatches.orEmpty() else remember(query, layout, text) {
       layout?.matchingPages(text, query).orEmpty()
      }
      if (pdf && Build.VERSION.SDK_INT < 35) {
-      Text(if (arabic) "بحث PDF يتطلب Android 15 أو أحدث" else "PDF search requires Android 15+")
+      Text(readerLabels.getString(R.string.local_reader_pdf_search_requires_android_15))
      }
      if (pdf && pdfMatches == null && query.isNotBlank()) LinearProgressIndicator(Modifier.fillMaxWidth())
      if (query.isNotBlank() && matches.isEmpty() && (!pdf || pdfMatches != null)) {
-      Text(if (arabic) "لا توجد نتائج" else "No matches")
+      Text(readerLabels.getString(R.string.local_reader_no_matches))
      }
      LazyColumn(Modifier.heightIn(max = 280.dp)) {
       items(matches) { index ->
@@ -2112,7 +2189,7 @@ class MainActivity : ComponentActivity() {
        }) { Text("${index + 1}: " + if (pdf) "" else chunks[index].take(100)) }
       }
      }
-    }},confirmButton={TextButton(onClick={searchOpen=false}){Text(if(arabic)"إغلاق" else "Close")}})
+    }},confirmButton={TextButton(onClick={searchOpen=false}){Text(readerLabels.getString(R.string.local_reader_close))}})
     if (noteOpen) {
      val current = state.currentPage
      val offset = remember(current) {
@@ -2121,14 +2198,14 @@ class MainActivity : ComponentActivity() {
      var note by remember(offset) { mutableStateOf(notes[offset].orEmpty()) }
      AlertDialog(
       onDismissRequest = { noteOpen = false },
-      title = { Text(if (arabic) "ملاحظة الصفحة" else "Page note") },
+      title = { Text(readerLabels.getString(R.string.local_reader_page_note)) },
       text = { OutlinedTextField(note, { note = it }) },
       confirmButton = {
        TextButton(onClick = {
         prefs.edit().putString(notePrefix + offset, note).apply()
         notes = notes + (offset to note)
         noteOpen = false
-       }) { Text(if (arabic) "حفظ" else "Save") }
+       }) { Text(readerLabels.getString(R.string.local_reader_save)) }
       }
      )
     }
@@ -2198,7 +2275,7 @@ class MainActivity : ComponentActivity() {
        var failed by remember(index){mutableStateOf(false)}
        val bmp by produceState<Bitmap?>(null,book.path,index,quality,pageRetry){failed=false;if(quality>1200)kotlinx.coroutines.delay(220);val next=withContext(Dispatchers.IO){render(index,quality).first};if(next!=null)value=next else failed=true}
        if(bmp!=null)Image(bmp!!.asImageBitmap(),book.name,Modifier.fillMaxSize(),contentScale=ContentScale.Fit,colorFilter=if(invertPdf)androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(-1f,0f,0f,0f,255f,0f,-1f,0f,0f,255f,0f,0f,-1f,0f,255f,0f,0f,0f,1f,0f)))else null)
-       else Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){if(failed)Column(horizontalAlignment=Alignment.CenterHorizontally){Text(if(arabic)"تعذر عرض الصفحة" else "Unable to render page");TextButton(onClick={pageRetry++}){Text(if(arabic)"إعادة المحاولة" else "Retry")}}else CircularProgressIndicator()}
+       else Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){if(failed)Column(horizontalAlignment=Alignment.CenterHorizontally){Text(readerLabels.getString(R.string.local_reader_unable_to_render_page));TextButton(onClick={pageRetry++}){Text(readerLabels.getString(R.string.local_reader_retry))}}else CircularProgressIndicator()}
       }
       else {
        val charStart = requireNotNull(layout).starts[index]
@@ -2269,55 +2346,101 @@ class MainActivity : ComponentActivity() {
     val displayed=previewPage ?: state.currentPage
     if(warmth>0f)Box(Modifier.matchParentSize().background(Color(0xFFFFA040).copy(alpha=warmth)))
     val toolbarBase=if(pdf){if(invertPdf)Color(0xFF171717)else Color.White}else paperColor
-    val toolbarInk=if(toolbarBase.luminance()>=.179f)Color.Black else Color.White
+    val toolbarInk = aqlamPaperInk(toolbarBase)
     if(controls)Card(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.displayCutout).padding(toolSize.dp).fillMaxWidth(),shape=RoundedCornerShape(16.dp),colors=CardDefaults.cardColors(containerColor=toolbarBase.copy(alpha=toolOpacity.coerceIn(.85f,1f)),contentColor=toolbarInk),elevation=CardDefaults.cardElevation(defaultElevation=6.dp)){
      Column(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp)){
       Row(verticalAlignment=Alignment.CenterVertically){
-       ReaderToolButton(ink=toolbarInk,onClick=close){Text(if(arabic)"رجوع" else "Back")}
+       IconButton(onClick = close, modifier = Modifier.size(48.dp)) {
+        Icon(painterResource(R.drawable.ic_aqlam_arrow_back), readerLabels.getString(R.string.reader_back), tint = toolbarInk)
+       }
        Text(displayTitle(book),Modifier.weight(1f),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,color=toolbarInk,style=MaterialTheme.typography.titleSmall)
-       ReaderToolButton(ink=toolbarInk,onClick={controls=false}){Text("×")}
+       IconButton(onClick = { controls = false }, modifier = Modifier.size(48.dp)) {
+        Icon(
+         painterResource(R.drawable.ic_aqlam_close), readerLabels.getString(R.string.reader_hide_controls), tint = toolbarInk,
+        )
+       }
       }
       HorizontalDivider(color=toolbarInk.copy(alpha=.16f))
-      Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
-       ReaderToolButton(ink=toolbarInk,onClick={landscape=!landscape;prefs.edit().putBoolean("landscape",landscape).apply()}){Text(if(landscape){if(arabic)"عمودي الشاشة" else "Auto rotate"}else{if(arabic)"عرض الشاشة" else "Landscape"})}
-       ReaderToolButton(ink=toolbarInk,onClick={dual=!dual;if(dual)vertical=false;prefs.edit().putBoolean("spreadExplicit",dual).putBoolean("vertical",vertical).apply()}){Text(if(dual){if(arabic)"صفحتان" else "Two pages"}else{if(arabic)"صفحة واحدة" else "One page"})}
-       ReaderToolButton(ink=toolbarInk,onClick={vertical=!vertical;prefs.edit().putBoolean("vertical",vertical).apply()}){Text(if(vertical){if(arabic)"تقليب عمودي" else "Vertical pages"}else{if(arabic)"تقليب أفقي" else "Horizontal pages"})}
-       ReaderToolButton(ink=toolbarInk,onClick={effect=(effect+1)%5;prefs.edit().putInt("effect",effect).apply()}){Text((if(arabic)"تأثير: " else "Effect: ")+(if(arabic)listOf("بدون","تلاشي","تكبير","ورق 3D","طيّ الورق")else listOf("None","Fade","Scale","3D","Paper fold"))[effect])}
-       if(pdf)ReaderToolButton(ink=toolbarInk,onClick={invertPdf=!invertPdf;prefs.edit().putBoolean("invertPdf",invertPdf).apply()}){Text(if(arabic)"عكس الألوان" else "Invert colors")}
-       ReaderToolButton(ink=toolbarInk,onClick={readerSettings=true}){Text(if(arabic)"المظهر" else "Appearance")}
-       if(!comic && (!pdf || Build.VERSION.SDK_INT>=35))ReaderToolButton(ink=toolbarInk,onClick={searchOpen=true}){Text(if(arabic)"بحث" else "Search")}
-       if(epub)ReaderToolButton(ink=toolbarInk,onClick={richEpub=true}){Text(if(arabic)"EPUB الأصلي والفهرس" else "EPUB layout and contents")}
-       ReaderToolButton(ink=toolbarInk,onClick={annotationOpen=true}){Text(if(arabic)"علامات وملاحظات" else "Annotations")}
+      val navigation = buildList {
+       add(ReaderToolbarAction(readerLabels.getString(if (landscape) R.string.reader_auto_rotate
+        else R.string.reader_landscape), onClick = {
+        landscape = !landscape
+        prefs.edit().putBoolean("landscape", landscape).apply()
+       }))
+       add(ReaderToolbarAction(readerLabels.getString(if (dual) R.string.reader_one_page
+        else R.string.reader_two_pages), onClick = {
+        dual = !dual
+        if (dual) vertical = false
+        prefs.edit().putBoolean("spreadExplicit", dual).putBoolean("vertical", vertical).apply()
+       }))
+       add(ReaderToolbarAction(readerLabels.getString(if (vertical) R.string.reader_horizontal_pages
+        else R.string.reader_vertical_pages), onClick = {
+        vertical = !vertical
+        prefs.edit().putBoolean("vertical", vertical).apply()
+       }))
+       if (epub) add(ReaderToolbarAction(readerLabels.getString(R.string.reader_epub_contents), onClick = {
+        richEpub = true
+       }))
+      }
+      val effectNames = listOf(R.string.reader_effect_none, R.string.reader_effect_fade, R.string.reader_effect_scale,
+       R.string.reader_effect_3d, R.string.reader_effect_fold)
+      val appearance = buildList {
+       add(ReaderToolbarAction(readerLabels.getString(R.string.reader_appearance), onClick = { readerSettings = true }))
+       add(ReaderToolbarAction(
+        readerLabels.getString(R.string.reader_effect_value, readerLabels.getString(effectNames[effect])),
+        onClick = {
+         effect = (effect + 1) % effectNames.size
+         prefs.edit().putInt("effect", effect).apply()
+        },
+       ))
+       if (pdf) add(ReaderToolbarAction(readerLabels.getString(R.string.reader_invert_colors), onClick = {
+        invertPdf = !invertPdf
+        prefs.edit().putBoolean("invertPdf", invertPdf).apply()
+       }))
+      }
+      val more = buildList {
+       add(ReaderToolbarAction(readerLabels.getString(R.string.reader_annotations), onClick = { annotationOpen = true }))
        if (speaker != null) {
-        ReaderToolButton(ink = toolbarInk, onClick = { selectionMode = !selectionMode }) {
-         val label = if (selectionMode) {
-          if (arabic) "إنهاء التحديد" else "End selection"
-         } else if (arabic) "تحديد النص" else "Select text"
-         Text(label)
-        }
-        ReaderToolButton(ink = toolbarInk, onClick = {
+        add(ReaderToolbarAction(readerLabels.getString(if (selectionMode) R.string.reader_end_selection
+         else R.string.reader_select_text), onClick = { selectionMode = !selectionMode }))
+        add(ReaderToolbarAction(readerLabels.getString(R.string.reader_read_aloud), onClick = {
          speechPage = state.currentPage
          speaker.start(chunks[speechPage], arabic) { speechProblem = it }
-        }) { Text(if (arabic) "قراءة صوتية" else "Read aloud") }
-        ReaderToolButton(ink = toolbarInk, onClick = { speaker.stop() }) {
-         Text(if (arabic) "إيقاف الصوت" else "Stop reading")
-        }
-        ReaderToolButton(ink = toolbarInk, onClick = { toolsOpen = true }) {
-         Text(if (arabic) "أدوات" else "Tools")
-        }
-        ReaderToolButton(ink = toolbarInk, onClick = { highlightOpen = true }) {
-         Text(if (arabic) "تظليل" else "Highlight")
-        }
+        }))
+        add(ReaderToolbarAction(readerLabels.getString(R.string.reader_stop_reading), onClick = { speaker.stop() }))
+        add(ReaderToolbarAction(readerLabels.getString(R.string.reader_tools), onClick = { toolsOpen = true }))
+        add(ReaderToolbarAction(readerLabels.getString(R.string.reader_highlight), onClick = { highlightOpen = true }))
        }
-       ReaderToolButton(ink=toolbarInk,onClick={noteOpen=true}){Text(if(arabic)"ملاحظة" else "Note")}
-       ReaderToolButton(ink=toolbarInk,onClick={markColor=(markColor+1)%4;prefs.edit().putInt("markColor",markColor).apply()}){Box(Modifier.size(22.dp).background(markColors[markColor],RoundedCornerShape(5.dp)))}
-       ReaderToolButton(ink=toolbarInk,onClick={markMode=true;controls=false}){Text(if(arabic)"تحديد موضع" else "Mark position")}
-       ReaderToolButton(ink = toolbarInk, onClick = {
+       add(ReaderToolbarAction(readerLabels.getString(R.string.reader_note), onClick = { noteOpen = true }))
+       val colorNames = listOf(R.string.reader_mark_amber, R.string.reader_mark_mint,
+        R.string.reader_mark_pink, R.string.reader_mark_blue)
+       add(ReaderToolbarAction(readerLabels.getString(R.string.reader_mark_current, readerLabels.getString(colorNames[markColor])),
+        onClick = {
+         markColor = (markColor + 1) % markColors.size
+         prefs.edit().putInt("markColor", markColor).apply()
+        }))
+       add(ReaderToolbarAction(readerLabels.getString(R.string.reader_mark_position), onClick = {
+        markMode = true
+        controls = false
+       }))
+       add(ReaderToolbarAction(readerLabels.getString(R.string.reader_clear_mark), onClick = {
         markers = markers.filterNot { markedPage(it) == state.currentPage }.toSet()
         persistMarks()
-       }) { Text(if (arabic) "مسح العلامة" else "Clear mark") }
+       }))
       }
-
+      ReaderToolbar(
+       tint = toolbarInk,
+       navigationLabel = readerLabels.getString(R.string.reader_group_navigation),
+       appearanceLabel = readerLabels.getString(R.string.reader_group_appearance),
+       searchLabel = readerLabels.getString(R.string.reader_group_search),
+       moreLabel = readerLabels.getString(R.string.reader_group_more),
+       navigation = navigation,
+       appearance = appearance,
+       more = more,
+       onSearch = { searchOpen = true },
+       searchEnabled = !comic && (!pdf || Build.VERSION.SDK_INT >= 35),
+       menuContainer = toolbarBase,
+      )
       HorizontalDivider(color=toolbarInk.copy(alpha=.16f))
       CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
        Slider(value=displayed.toFloat(),onValueChange={previewPage=it.toInt().coerceIn(0,total-1)},onValueChangeFinished={
@@ -2326,7 +2449,8 @@ class MainActivity : ComponentActivity() {
        },valueRange=0f..(total-1).coerceAtLeast(1).toFloat(),enabled=total>1,modifier=Modifier.fillMaxWidth().height(36.dp),colors=SliderDefaults.colors(thumbColor=toolbarInk,activeTrackColor=toolbarInk,inactiveTrackColor=toolbarInk.copy(alpha=.25f)))
       }
       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-       Text((if(arabic)"الصفحة " else "Page ")+ "${displayed+1} / $total",style=MaterialTheme.typography.labelLarge)
+       Text(readerLabels.getString(R.string.reader_page_progress, displayed + 1, total),
+        style = MaterialTheme.typography.labelLarge)
        Text("${((displayed+1)*100.0/total).toInt()}%",style=MaterialTheme.typography.labelLarge)
       }
 
@@ -2337,14 +2461,103 @@ class MainActivity : ComponentActivity() {
      Card(Modifier.align(Alignment.Center).width(112.dp).height(160.dp),elevation=CardDefaults.cardElevation(defaultElevation=8.dp)){
       Column(Modifier.fillMaxSize().padding(6.dp),horizontalAlignment=Alignment.CenterHorizontally){
        Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){if(pdf){if(thumbnail!=null)Image(thumbnail!!.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)else CircularProgressIndicator(Modifier.size(22.dp))}else Text(chunks[displayed],fontSize=6.sp,lineHeight=8.sp,maxLines=15)}
-       Text((if(arabic)"صفحة " else "Page ")+(displayed+1))
+       Text((readerLabels.getString(R.string.local_reader_page))+(displayed+1))
       }
      }
     }
-    if(markMode) Surface(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.displayCutout).padding(8.dp),shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surface){TextButton(onClick={markMode=false;controls=true}){Text(if(arabic)"المس موضع العلامة • إلغاء" else "Tap to mark • Cancel")}}
+    if(markMode) Surface(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.displayCutout).padding(8.dp),shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surface){TextButton(onClick={markMode=false;controls=true}){Text(readerLabels.getString(R.string.local_reader_tap_to_mark_cancel))}}
    }
   }
  }
+ @Composable
+ private fun ReaderPreferencesPanel(
+  arabic: Boolean,
+  prefs: SharedPreferences,
+  showImageControls: Boolean,
+  onChanged: () -> Unit = {},
+ ) {
+  val labels = aqlamResources(arabic)
+  var revision by remember(prefs) { mutableIntStateOf(0) }
+  val values = remember(prefs, revision) { prefs.all }
+  fun write(block: SharedPreferences.Editor.() -> Unit) {
+   prefs.edit().apply(block).apply()
+   revision++
+   onChanged()
+  }
+  @Composable
+  fun amount(key: String, label: Int, default: Float, range: ClosedFloatingPointRange<Float>) {
+   val raw = (values[key] as? Float ?: default).takeIf { it.isFinite() } ?: default
+   val value = raw.coerceIn(range.start, range.endInclusive)
+   val display = if (key == "readerSpacing") ((value * 10).toInt() / 10f).toString() else value.toInt().toString()
+   val title = if (key in setOf("readerFont", "readerSpacing", "readerMargin")) {
+    labels.getString(label, display)
+   } else labels.getString(label)
+   Text(title)
+   Slider(
+    value, { new -> write { putFloat(key, new) } }, valueRange = range,
+    modifier = Modifier.semantics { contentDescription = title },
+   )
+  }
+  amount("readerFont", R.string.reader_font_size_value, 18f, 12f..36f)
+  amount("readerSpacing", R.string.reader_spacing_value, 1.5f, 1.1f..2.2f)
+  amount("readerMargin", R.string.reader_margins_value, 12f, 4f..32f)
+  amount("brightness", R.string.reader_screen_brightness, -1f, .05f..1f)
+  TextButton(onClick = { write { putFloat("brightness", -1f) } }) {
+   Text(labels.getString(R.string.reader_system_brightness))
+  }
+  amount("warmth", R.string.reader_screen_warmth, 0f, 0f.. .35f)
+  amount("toolOpacity", R.string.reader_controls_opacity, .95f, .45f..1f)
+  amount("toolSize", R.string.reader_controls_inset, 10f, 4f..28f)
+  if (showImageControls) {
+   val label = labels.getString(R.string.reader_continuous_images)
+   Row(verticalAlignment = Alignment.CenterVertically) {
+    Switch(
+     values["continuous"] as? Boolean ?: false,
+     onCheckedChange = { checked -> write { putBoolean("continuous", checked) } },
+     modifier = Modifier.semantics { contentDescription = label },
+    )
+    Text(label)
+   }
+  }
+  Text(labels.getString(R.string.reader_landscape_pages))
+  val spread = values["spreadExplicit"] as? Boolean ?: false
+  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+   FilterChip(!spread, { write { putBoolean("spreadExplicit", false) } },
+    { Text(labels.getString(R.string.reader_one_page)) })
+   FilterChip(spread, { write { putBoolean("spreadExplicit", true).putBoolean("vertical", false) } },
+    { Text(labels.getString(R.string.reader_two_pages)) })
+  }
+  val fonts = listOf(R.string.reader_font_system, R.string.reader_font_serif, R.string.reader_font_sans,
+   R.string.reader_font_mono, R.string.reader_font_messiri) +
+   if (customFamily != null) listOf(R.string.reader_font_imported) else emptyList()
+  fonts.forEachIndexed { index, id ->
+   val title = labels.getString(id)
+   Row(verticalAlignment = Alignment.CenterVertically) {
+    RadioButton(
+     selected = ((values["readerFamily"] as? Int) ?: 4) == index,
+     onClick = { write { putInt("readerFamily", index) } },
+     modifier = Modifier.semantics { contentDescription = title },
+    )
+    Text(title, fontFamily = family(index))
+   }
+  }
+  Text(labels.getString(R.string.reader_paper_color))
+  val papers = listOf(R.string.reader_paper_theme, R.string.reader_paper_warm, R.string.reader_paper_night,
+   R.string.reader_paper_green)
+  papers.forEachIndexed { index, id ->
+   val title = labels.getString(id)
+   Row(verticalAlignment = Alignment.CenterVertically) {
+    RadioButton(
+     selected = ((values["readerPaper"] as? Int) ?: 0) == index,
+     onClick = { write { putInt("readerPaper", index) } },
+     modifier = Modifier.semantics { contentDescription = title },
+    )
+    Text(title)
+   }
+  }
+  if (showImageControls) Text(labels.getString(R.string.reader_text_only_styles))
+ }
+
  @Composable private fun ReadingReminderSettings(arabic:Boolean){
   val prefs=getSharedPreferences("reading_stats",MODE_PRIVATE)
   var enabled by remember{mutableStateOf(prefs.getBoolean("reminder",false))}
@@ -2362,7 +2575,7 @@ class MainActivity : ComponentActivity() {
   }
   if(enabled)OutlinedButton(onClick={android.app.TimePickerDialog(this@MainActivity,{_,h,m->hour=h;minute=m;prefs.edit().putInt("reminderHour",h).putInt("reminderMinute",m).apply();ReadingReminder.schedule(this@MainActivity)},hour,minute,true).show()}){Text((if(arabic)"موعد التذكير: " else "Reminder time: ")+String.format(java.util.Locale.ROOT,"%02d:%02d",hour,minute))}
  }
- @Composable private fun ReadingStats(arabic:Boolean,bg:Bitmap?,opacity:Float){
+ @Composable private fun ReadingStats(arabic: Boolean, bg: Bitmap?, opacity: Float, openSettings: () -> Unit) {
   val stats=getSharedPreferences("reading_stats",MODE_PRIVATE)
   var values by remember { mutableStateOf(stats.all.toMap()) }
   DisposableEffect(stats) {
@@ -2397,7 +2610,9 @@ class MainActivity : ComponentActivity() {
   if(details)AlertDialog(onDismissRequest={details=false},title={Text(if(arabic)"إعدادات القراءة" else "Reading settings")},text={Column{
    Text((if(arabic)"الهدف اليومي بالدقائق: " else "Daily goal in minutes: ")+goal)
    Slider(goal.toFloat(),{stats.edit().putInt("goal",it.toInt()).apply();ReadingWidget.refresh(this@MainActivity)},valueRange=5f..120f,steps=22)
-   ReadingReminderSettings(arabic)
+   TextButton(onClick = openSettings) {
+    Text(aqlamString(R.string.reader_settings_open, arabic))
+   }
    Text(if(arabic)"آخر سبعة أيام" else "Last seven days")
    Row(Modifier.fillMaxWidth().height(96.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.Bottom){val week=(6 downTo 0).map{d->java.time.LocalDate.parse(today).minusDays(d.toLong())}.map{d->d to (values[d.toString()] as? Int ?: 0)};val max=week.maxOf{it.second}.coerceAtLeast(1);week.forEach{(d,n)->Column(horizontalAlignment=Alignment.CenterHorizontally){Text(n.toString(),fontSize=10.sp);Box(Modifier.width(18.dp).height((52f*n/max).coerceAtLeast(2f).dp).background(MaterialTheme.colorScheme.primary,RoundedCornerShape(4.dp)));Text(d.dayOfMonth.toString(),fontSize=10.sp)}}}
   }},confirmButton={TextButton(onClick={details=false}){Text(if(arabic)"تم" else "Done")}})
@@ -2438,7 +2653,6 @@ class MainActivity : ComponentActivity() {
   }},confirmButton={TextButton(onClick=close){Text(if(arabic)"إغلاق" else "Close")}})
  }
  private fun family(i:Int)=when(i){1->androidx.compose.ui.text.font.FontFamily.Serif;2->androidx.compose.ui.text.font.FontFamily.SansSerif;3->androidx.compose.ui.text.font.FontFamily.Monospace;4->androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.el_messiri,FontWeight.Normal));5->customFamily ?: androidx.compose.ui.text.font.FontFamily.Default;else->androidx.compose.ui.text.font.FontFamily.Default}
- private fun appTypography(i:Int):Typography{val t=Typography();val f=family(i);return t.copy(displayLarge=t.displayLarge.copy(fontFamily=f),displayMedium=t.displayMedium.copy(fontFamily=f),displaySmall=t.displaySmall.copy(fontFamily=f),headlineLarge=t.headlineLarge.copy(fontFamily=f),headlineMedium=t.headlineMedium.copy(fontFamily=f),headlineSmall=t.headlineSmall.copy(fontFamily=f),titleLarge=t.titleLarge.copy(fontFamily=f),titleMedium=t.titleMedium.copy(fontFamily=f),titleSmall=t.titleSmall.copy(fontFamily=f),bodyLarge=t.bodyLarge.copy(fontFamily=f),bodyMedium=t.bodyMedium.copy(fontFamily=f),bodySmall=t.bodySmall.copy(fontFamily=f),labelLarge=t.labelLarge.copy(fontFamily=f),labelMedium=t.labelMedium.copy(fontFamily=f),labelSmall=t.labelSmall.copy(fontFamily=f))}
  private suspend fun findDuplicates(books:List<BookEntry>):Set<String>{
   val result=mutableSetOf<String>()
   for(group in books.groupBy{it.size}.values.filter{it.size>1}){

@@ -49,26 +49,12 @@ locate(("AQLAMSPINEFIRST41",))
 root = hierarchy()
 x1, y1, x2, y2 = bounds(root[0])
 adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
-for attempt in range(10):
-    root = hierarchy()
-    nodes = list(root.iter("node"))
-    target = next((n for n in nodes if n.get("text") in ("EPUB الأصلي والفهرس", "EPUB layout and contents")), None)
-    if target is not None:
-        a,b,c,d = bounds(target)
-        if a < c and b < d:
-            adb("shell", "input", "tap", str((a+c)//2), str((b+d)//2))
-            break
-    row = next((n for n in nodes if n.get("scrollable") == "true" and
-                any(v.get("text") in ("عرض الشاشة", "Landscape", "بحث", "Search", "المظهر", "Appearance", "أدوات", "Tools") for v in n.iter("node"))), None)
-    if row is None:
-        raise RuntimeError("Reader controls row is not visible")
-    a,b,c,d = bounds(row)
-    left, right, y = a+(c-a)//8, c-(c-a)//8, (b+d)//2
-    rtl = any(n.get("text") in ("عرض الشاشة", "بحث", "المظهر", "أدوات", "رجوع") for n in nodes)
-    start, end = (left, right) if rtl else (right, left)
-    adb("shell", "input", "swipe", str(start), str(y), str(end), str(y), "350")
-else:
-    raise RuntimeError("Original EPUB control could not be reached")
+for labels in (("التنقّل", "Navigation"), ("المظهر", "Appearance"),
+               ("البحث", "Search"), ("المزيد", "More")):
+    locate(labels, exact=True)
+locate(("التنقّل", "Navigation"), tap=True, exact=True)
+locate(("عرض EPUB الأصلي والفهرس", "EPUB layout and contents"), tap=True, exact=True)
+print("Four labelled reader toolbar groups and EPUB navigation menu verified.")
 
 locate(("الفهرس", "Contents"), tap=True, exact=True)
 locate(("Spine Second Chapter",), tap=True, exact=True)
