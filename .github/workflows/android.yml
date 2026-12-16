@@ -77,7 +77,7 @@ jobs:
           PY
             bytes=$(stat -c %s "$apk")
             test "$bytes" -lt "$dbg_bytes"
-            cp "$apk" "apk-output/AQLAM-1.0.0-rc7-$abi-$kind.apk"
+            cp "$apk" "apk-output/AQLAM-1.0.0-rc8-$abi-$kind.apk"
             printf '%s %s: %s bytes\n' "$abi" "$kind" "$bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           done
       - name: Remove temporary private key file
@@ -157,6 +157,12 @@ jobs:
               echo 'EPUB spine order and mode handoff verified.' >> "$GITHUB_STEP_SUMMARY"
               if bash qa/library-performance/smoke.sh smoke-input/baseline/app-debug.apk "$debug"; then
                 echo 'Room v1 to v2 and Android Arabic FTS verified.' >> "$GITHUB_STEP_SUMMARY"
+                if bash qa/text-reader/smoke.sh; then
+                  echo 'Legacy text positions, resize and vertical paging verified.' >> "$GITHUB_STEP_SUMMARY"
+                else
+                  adb logcat -d -t 350 > "$RUNNER_TEMP/text-reader-logcat.txt"
+                  exit 1
+                fi
               else
                 adb logcat -d -t 350 > "$RUNNER_TEMP/library-performance-logcat.txt"
                 exit 1
@@ -183,4 +189,5 @@ jobs:
             ${{ runner.temp }}/emulator.log
             ${{ runner.temp }}/legacy-word-*-logcat.txt
             ${{ runner.temp }}/epub-logcat.txt
+            ${{ runner.temp }}/text-reader-logcat.txt
             ${{ runner.temp }}/library-performance-logcat.txt

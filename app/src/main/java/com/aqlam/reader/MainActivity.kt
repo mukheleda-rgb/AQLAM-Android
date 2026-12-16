@@ -87,7 +87,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -1197,16 +1201,43 @@ class MainActivity : ComponentActivity() {
    mutableStateOf(if (epub) readEpubLocation(prefs, book.path) else null)
   }
   var epubJump by remember(book.path) { mutableStateOf<Int?>(null) }
-  var epubTextAnchor by remember(book.path) { mutableStateOf<Int?>(null) }
-  var epubTextRestoreCount by remember(book.path) { mutableIntStateOf(0) }
+  var textAnchor by remember(book.path) { mutableStateOf(readTextOffset(prefs, book.path)) }
   fun setEpubLocation(location: EpubLocation) {
    if (location != epubLocation) {
     epubLocation = location
     writeEpubLocation(prefs, book.path, location)
    }
   }
-  val speaker=remember{ReaderSpeaker(this@MainActivity)}
-  DisposableEffect(speaker){onDispose{speaker.close()}}
+  val speaker = remember(book.path) { if (pdf) null else ReaderSpeech(this@MainActivity) }
+  var speechProblem by remember(book.path) { mutableStateOf<SpeechProblem?>(null) }
+  DisposableEffect(speaker) {
+   val observer = LifecycleEventObserver { _, event ->
+    if (event == Lifecycle.Event.ON_PAUSE) speaker?.stop()
+   }
+   lifecycle.addObserver(observer)
+   onDispose {
+    lifecycle.removeObserver(observer)
+    speaker?.close()
+   }
+  }
+  LaunchedEffect(richEpub) { if (richEpub) speaker?.stop() }
+  if (speechProblem != null) {
+   val missingLanguage = speechProblem == SpeechProblem.UNAVAILABLE_LANGUAGE
+   val message = when {
+    arabic && missingLanguage -> "لغة هذا النص غير مثبتة للقراءة الصوتية. أضف صوتها من إعدادات الهاتف."
+    missingLanguage -> "Install a voice for this text’s language in your phone’s text-to-speech settings."
+    arabic -> "تعذّر تشغيل القراءة الصوتية. تحقّق من محرك تحويل النص إلى كلام في إعدادات الهاتف."
+    else -> "Could not start reading aloud. Check the text-to-speech engine in your phone’s settings."
+   }
+   AlertDialog(
+    onDismissRequest = { speechProblem = null },
+    title = { Text(if (arabic) "القراءة الصوتية" else "Read aloud") },
+    text = { Text(message) },
+    confirmButton = {
+     TextButton(onClick = { speechProblem = null }) { Text(if (arabic) "تم" else "OK") }
+    }
+   )
+  }
   DisposableEffect(Unit){val old=window.attributes.screenBrightness;onDispose{window.attributes=window.attributes.apply{screenBrightness=old}}}
   LaunchedEffect(brightness){window.attributes=window.attributes.apply{screenBrightness=brightness}}
   val controller=remember{WindowCompat.getInsetsController(window,window.decorView)}
@@ -1276,12 +1307,9 @@ class MainActivity : ComponentActivity() {
   }
   val content = readerContent?.text
   val epubIndex = readerContent?.epubIndex
-  val initialEpubAbsolute = remember(epubIndex) {
-   epubLocation?.let { epubIndex?.absoluteAt(it) }
-  }
   if (richEpub) {
    val fallback = if (prefs.contains(book.path) && !prefs.contains("epubChapter:" + book.path)) {
-    epubIndex?.locationAt(page * EPUB_PAGE_CHARS)
+    epubIndex?.locationAt(textAnchor ?: oldTextOffset(page, content.orEmpty().length))
    } else null
    EpubRichDialog(
     book.path,
@@ -1296,7 +1324,7 @@ class MainActivity : ComponentActivity() {
     close = close
    )
   }
-  Box(Modifier.fillMaxSize().background(paperColor).pointerInput(book.path) {
+  BoxWithConstraints(Modifier.fillMaxSize().background(paperColor).pointerInput(book.path) {
    awaitPointerEventScope {
     while (true) {
      val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -1304,6 +1332,35 @@ class MainActivity : ComponentActivity() {
     }
    }
   }) {
+   val useSpread = !vertical && dual && (maxWidth > maxHeight || maxWidth >= 720.dp)
+   val textStyle = MaterialTheme.typography.bodyLarge.copy(
+    fontSize = fontSize.sp,
+    lineHeight = (fontSize * spacing).sp,
+    fontFamily = family(readerFamily)
+   )
+   val pageWidth = if (useSpread) (maxWidth - 8.dp) / 2 else maxWidth
+   val density = LocalDensity.current
+   val paddedWidth = with(density) { (pageWidth.roundToPx() - margin.dp.roundToPx() * 2 - 1).coerceAtLeast(1) }
+   val paddedHeight = with(density) { (maxHeight.roundToPx() - margin.dp.roundToPx() * 2 - 1).coerceAtLeast(1) }
+   val measurer = rememberTextMeasurer(cacheSize = 0)
+   var pagination by remember(content, epubIndex, paddedWidth, paddedHeight, textStyle, measurer) {
+    mutableStateOf<TextPagination?>(null)
+   }
+   var paginationError by remember(content, paddedWidth, paddedHeight, textStyle, retry) {
+    mutableStateOf(false)
+   }
+   LaunchedEffect(content, epubIndex, paddedWidth, paddedHeight, textStyle, measurer, retry) {
+    if (!pdf && !content.isNullOrBlank()) {
+     try {
+      pagination = paginateReaderText(content, epubIndex, measurer, textStyle, paddedWidth, paddedHeight)
+     } catch (error: kotlinx.coroutines.CancellationException) {
+      throw error
+     } catch (error: Exception) {
+      android.util.Log.w("AQLAM", "Could not lay out reader pages", error)
+      paginationError = true
+     }
+    }
+   }
    if((pdf&&count<0)||(!pdf&&content==null))Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally){CircularProgressIndicator();Text(if(arabic)"جارٍ فتح الكتاب" else "Opening book");TextButton(onClick=close){Text(if(arabic)"رجوع" else "Back")}}
    else if ((pdf && count == 0) || (!pdf && content.isNullOrBlank())) {
     Column(Modifier.align(Alignment.Center).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1316,54 +1373,102 @@ class MainActivity : ComponentActivity() {
      if (epub) TextButton(onClick = { richEpub = true }) { Text("EPUB") }
     }
    }
-   else {
-    val chunks = remember(content) { content.orEmpty().chunked(EPUB_PAGE_CHARS).ifEmpty { listOf("") } }
+   else if (!pdf && pagination == null) {
+    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+     if (paginationError) {
+      Text(if (arabic) "تعذّر ترتيب صفحات الكتاب" else "Could not lay out the book")
+      TextButton(onClick = { retry++ }) { Text(if (arabic) "إعادة المحاولة" else "Retry") }
+     } else {
+      CircularProgressIndicator()
+      Text(if (arabic) "جارٍ ترتيب صفحات الكتاب" else "Laying out pages")
+     }
+     TextButton(onClick = close) { Text(if (arabic) "رجوع" else "Back") }
+    }
+   }
+   else key(pagination) {
+    val layout = pagination
+    val text = content.orEmpty()
+    val chunks = remember(layout, text) {
+     layout?.starts?.mapIndexed { index, offset -> text.substring(offset, layout.end(index)) } ?: listOf("")
+    }
     val total = if (pdf) count else chunks.size
-    val initialPage = initialEpubAbsolute?.div(EPUB_PAGE_CHARS) ?: page
+    val initialOffset = remember {
+     textAnchor ?: epubLocation?.let { epubIndex?.absoluteAt(it) } ?: oldTextOffset(page, text.length)
+    }
+    val initialPage = layout?.pageAt(initialOffset) ?: page
     val state = rememberPagerState(initialPage = initialPage.coerceIn(0, total - 1)) { total }
-    LaunchedEffect(epubJump, total) {
+    val continuousList = rememberLazyListState(initialFirstVisibleItemIndex = page.coerceIn(0, total - 1))
+    val useContinuous = pdf && continuous
+    LaunchedEffect(useContinuous, total) {
+     if (useContinuous) {
+      continuousList.scrollToItem(state.currentPage.coerceIn(0, total - 1))
+      snapshotFlow { continuousList.firstVisibleItemIndex }.distinctUntilChanged().collect { index ->
+       if (state.currentPage != index) state.scrollToPage(index.coerceIn(0, total - 1))
+      }
+     }
+    }
+    fun persistPosition(index: Int, absolute: Int? = null) {
+     val edit = prefs.edit().putInt(book.path, index).putInt("total:" + book.path, total)
+     if (absolute != null) {
+      val anchor = absolute.coerceIn(0, (text.length - 1).coerceAtLeast(0))
+      textAnchor = anchor
+      edit.putInt("textOffset:" + book.path, anchor)
+      epubIndex?.locationAt(anchor)?.let(::setEpubLocation)
+     }
+     page = index
+     edit.apply()
+    }
+    suspend fun jump(index: Int, exactOffset: Int? = null) {
+     val target = index.coerceIn(0, total - 1)
+     if (useContinuous) continuousList.scrollToItem(target)
+     state.scrollToPage(target)
+     persistPosition(target, exactOffset ?: layout?.starts?.get(target))
+    }
+    LaunchedEffect(epubJump, layout) {
      val target = epubJump ?: return@LaunchedEffect
-     state.scrollToPage((target / EPUB_PAGE_CHARS).coerceIn(0, total - 1))
-     epubTextAnchor = target
-     epubTextRestoreCount++
+     if (layout != null) jump(layout.pageAt(target), target)
      epubJump = null
     }
-    val continuousList=rememberLazyListState(initialFirstVisibleItemIndex=page.coerceIn(0,total-1))
-    val useContinuous=pdf&&continuous
-    LaunchedEffect(useContinuous,total){if(useContinuous){continuousList.scrollToItem(state.currentPage.coerceIn(0,total-1));snapshotFlow{continuousList.firstVisibleItemIndex}.distinctUntilChanged().collect{index->if(state.currentPage!=index)state.scrollToPage(index.coerceIn(0,total-1))}}}
-    var countedFirstPage by remember(state) { mutableStateOf(false) }
+    var lastSettled by remember(state) { mutableIntStateOf(-1) }
     LaunchedEffect(state.settledPage, total) {
-     val settled = state.settledPage
-     val target = epubJump ?: epubTextAnchor
-     val restoredPage = target?.div(EPUB_PAGE_CHARS)
-     if (page != settled && countedFirstPage && !richEpub && restoredPage != settled) {
-      recordInteraction()
-      epubTextAnchor = null
-      epubIndex?.locationAt(settled * EPUB_PAGE_CHARS)?.let(::setEpubLocation)
+     val settled = state.settledPage.coerceIn(0, total - 1)
+     if (richEpub || epubJump != null) return@LaunchedEffect
+     val saved = textAnchor ?: initialOffset
+     val offset = layout?.let {
+      if (it.pageAt(saved) == settled) saved else it.starts[settled]
      }
-     countedFirstPage = true
-     page = settled
-     prefs.edit().putInt(book.path, page).putInt("total:" + book.path, total).apply()
+     if (lastSettled >= 0 && lastSettled != settled) recordInteraction()
+     lastSettled = settled
+     persistPosition(settled, offset)
     }
-    DisposableEffect(state,total,book.path){onDispose{prefs.edit().putInt(book.path,state.settledPage.coerceIn(0,total-1)).putInt("total:"+book.path,total).apply()}}
-    suspend fun jump(index:Int){val target=index.coerceIn(0,total-1);if(useContinuous)continuousList.scrollToItem(target);state.scrollToPage(target)}
-    var zoom by remember(state.currentPage){mutableFloatStateOf(1f)}
-    var invertPdf by remember{mutableStateOf(prefs.getBoolean("invertPdf",false))}
-    var pan by remember(state.currentPage){mutableStateOf(Offset.Zero)}
-    var markers by remember(book.path) {
-     mutableStateOf(loadPaths(prefs.getString("marks:" + book.path, "[]") ?: "[]").mapNotNull { raw ->
-      try {
-       PageMark.decode(raw, prefs.getInt("markColor", 0).coerceIn(0, 3))
-      } catch (e: Exception) {
-       android.util.Log.w("AQLAM", "Invalid page mark", e)
-       null
+    DisposableEffect(state, total) {
+     onDispose {
+      if (pdf) {
+       val visible = state.settledPage.coerceIn(0, total - 1)
+       prefs.edit().putInt(book.path, visible).putInt("total:" + book.path, total).apply()
       }
-     }.toSet())
+     }
     }
+    var zoom by remember(state.currentPage) { mutableFloatStateOf(1f) }
+    var invertPdf by remember { mutableStateOf(prefs.getBoolean("invertPdf", false)) }
+    var pan by remember(state.currentPage) { mutableStateOf(Offset.Zero) }
+    val markKey = (if (pdf) "marks:" else "textPageMarks:") + book.path
+    fun loadMarks(): Set<PageMark> {
+     val fallback = prefs.getInt("markColor", 0).coerceIn(0, 3)
+     return if (pdf) readReaderMarks(prefs, markKey, fallback)
+     else readTextMarks(prefs, book.path, text.length, fallback)
+    }
+    var markers by remember(book.path, text) { mutableStateOf(emptySet<PageMark>()) }
     fun persistMarks() {
-     prefs.edit().putString("marks:" + book.path, JSONArray(markers.map { it.encode() }).toString()).apply()
+     val edit = prefs.edit()
+     writeReaderMarks(edit, markKey, markers)
+     edit.apply()
     }
-    LaunchedEffect(book.path) { persistMarks() }
+    LaunchedEffect(book.path, text) {
+     markers = loadMarks()
+     if (pdf) persistMarks()
+    }
+    fun markedPage(mark: PageMark): Int = layout?.pageAt(mark.page) ?: mark.page
     var markMode by remember { mutableStateOf(false) }
     val readerScope=rememberCoroutineScope()
     var searchOpen by remember { mutableStateOf(false) }
@@ -1372,11 +1477,33 @@ class MainActivity : ComponentActivity() {
     var highlight by remember(book.path){mutableStateOf("")}
     var highlights by remember(book.path){mutableStateOf(ReaderExtras.highlights(prefs,book.path))}
     var passages by remember(book.path){mutableStateOf(PassageStore.load(prefs,book.path))}
+    LaunchedEffect(book.path, text) {
+     if (!pdf) {
+      val migrated = PassageStore.migrateLegacy(text, passages)
+      if (migrated != passages) {
+       passages = migrated
+       PassageStore.save(prefs, book.path, migrated)
+      }
+     }
+    }
     var annotationOpen by remember{mutableStateOf(false)}
     var highlightOpen by remember{mutableStateOf(false)}
     var query by remember { mutableStateOf("") }
     var noteOpen by remember { mutableStateOf(false) }
-    var note by remember(state.currentPage){mutableStateOf(prefs.getString("note:"+book.path+":"+state.currentPage,"") ?: "")}
+    val notePrefix = (if (pdf) "note:" else "textNote:") + book.path + ":"
+    var notes by remember(book.path, text) { mutableStateOf(emptyMap<Int, String>()) }
+    LaunchedEffect(book.path, text) {
+     notes = if (pdf) prefs.all.mapNotNull { (key, value) ->
+      val index = if (key.startsWith(notePrefix)) key.removePrefix(notePrefix).toIntOrNull() else null
+      if (index != null && value is String) index to value else null
+     }.toMap() else readTextNotes(prefs, book.path, text.length)
+    }
+    val speechRange = speaker?.active?.collectAsState()?.value
+    var speechPage by remember(state) { mutableIntStateOf(-1) }
+    LaunchedEffect(state.currentPage) {
+     if (state.currentPage != speechPage) speaker?.stop()
+    }
+    DisposableEffect(state) { onDispose { speaker?.stop() } }
     var markColor by remember { mutableIntStateOf(prefs.getInt("markColor",0).coerceIn(0,3)) }
     val markColors=listOf(Color(0xFFFFC04D),Color(0xFF70D6B4),Color(0xFFFF8CB4),Color(0xFF70B9FF))
     
@@ -1387,51 +1514,133 @@ class MainActivity : ComponentActivity() {
      Row{markColors.forEachIndexed{i,c->FilterChip(markColor==i,{markColor=i},{Box(Modifier.size(18.dp).background(c,RoundedCornerShape(4.dp)))})}}
     }},confirmButton={TextButton(enabled=highlight.isNotBlank(),onClick={highlights=highlights+(highlight.trim().take(500) to markColor);ReaderExtras.saveHighlights(prefs,book.path,highlights);highlight="";highlightOpen=false}){Text(if(arabic)"حفظ" else "Save")}})
     if(annotationOpen)AlertDialog(onDismissRequest={annotationOpen=false},title={Text(if(arabic)"العلامات والملاحظات والتظليل" else "Annotations")},text={LazyColumn(Modifier.heightIn(max=380.dp)){
-     items(passages){h->Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={annotationOpen=false;readerScope.launch{jump(h.page)}},modifier=Modifier.weight(1f)){Text(h.quote,color=markColors[h.color.coerceIn(0,3)],maxLines=3)};TextButton(onClick={passages=passages.filterNot{it.id==h.id};PassageStore.save(prefs,book.path,passages)}){Text("×")}}}
-     items(highlights.entries.toList()){h->Row(verticalAlignment=Alignment.CenterVertically){Text(h.key,Modifier.weight(1f),color=markColors[h.value.coerceIn(0,3)]);TextButton(onClick={highlights=highlights-h.key;ReaderExtras.saveHighlights(prefs,book.path,highlights)}){Text("×")}}}
-     items(markers.toList()) { mark ->
-      TextButton(onClick = {
-       readerScope.launch { jump(mark.page) }
-       annotationOpen = false
-      }) {
-       Text((if (arabic) "علامة صفحة " else "Bookmark ") + (mark.page + 1))
+     items(passages) { entry ->
+      val absolute = if (pdf) null else PassageStore.verifiedAbsoluteStart(text, entry)
+      val target = absolute?.let { layout?.pageAt(it) } ?: entry.page.takeIf { pdf }
+      Row(verticalAlignment = Alignment.CenterVertically) {
+       TextButton(
+        enabled = target != null,
+        onClick = {
+         annotationOpen = false
+         if (target != null) readerScope.launch { jump(target, absolute) }
+        },
+        modifier = Modifier.weight(1f)
+       ) {
+        Text(entry.quote, color = markColors[entry.color.coerceIn(0, 3)], maxLines = 3)
+       }
+       TextButton(onClick = {
+        passages = passages.filterNot { it.id == entry.id }
+        PassageStore.save(prefs, book.path, passages)
+       }) { Text("×") }
       }
      }
-     items(prefs.all.entries.filter{it.key.startsWith("note:"+book.path+":")}.toList()){n->TextButton(onClick={n.key.substringAfterLast(":").toIntOrNull()?.let{readerScope.launch{jump(it)}};annotationOpen=false}){Text(n.key.substringAfterLast(":")+" • "+n.value.toString())}}
+     items(highlights.entries.toList()) { entry ->
+      Row(verticalAlignment = Alignment.CenterVertically) {
+       Text(entry.key, Modifier.weight(1f), color = markColors[entry.value.coerceIn(0, 3)])
+       TextButton(onClick = {
+        highlights = highlights - entry.key
+        ReaderExtras.saveHighlights(prefs, book.path, highlights)
+       }) { Text("×") }
+      }
+     }
+     items(markers.toList()) { mark ->
+      val target = markedPage(mark)
+      TextButton(onClick = {
+       readerScope.launch { jump(target, mark.page.takeUnless { pdf }) }
+       annotationOpen = false
+      }) {
+       Text((if (arabic) "علامة صفحة " else "Bookmark ") + (target + 1))
+      }
+     }
+     items(notes.entries.toList()) { (offset, value) ->
+      val target = layout?.pageAt(offset) ?: offset
+      TextButton(onClick = {
+       readerScope.launch { jump(target, offset.takeUnless { pdf }) }
+       annotationOpen = false
+      }) { Text("${target + 1} • $value") }
+     }
     }},confirmButton={TextButton(onClick={annotationOpen=false}){Text(if(arabic)"إغلاق" else "Close")}})
     val pdfMatches by produceState<List<Int>?>(null,query,searchOpen,book.path){value=null;if(pdf&&!comic&&searchOpen&&query.isNotBlank()&&Build.VERSION.SDK_INT>=35){kotlinx.coroutines.delay(350);value=withContext(Dispatchers.IO){ReaderExtras.pdfMatches(book.path,query)}}else value=emptyList()}
 
     if(searchOpen)AlertDialog(onDismissRequest={searchOpen=false},title={Text(if(arabic)"بحث في الكتاب" else "Search book")},text={Column{
      OutlinedTextField(query,{query=it},singleLine=true,label={Text(if(arabic)"كلمة البحث" else "Search term")})
-     val matches = if (pdf) pdfMatches.orEmpty() else remember(query, chunks, epubIndex) {
-      if (query.isBlank()) emptyList()
-      else if (epubIndex != null) {
-       val results = linkedSetOf<Int>()
-       var offset = epubIndex.text.indexOf(query, ignoreCase = true)
-       while (offset >= 0 && results.size < 500) {
-        val matchPage = offset / EPUB_PAGE_CHARS
-        results.add(matchPage)
-        offset = epubIndex.text.indexOf(query, (matchPage + 1) * EPUB_PAGE_CHARS, ignoreCase = true)
-       }
-       results.toList()
-      } else chunks.indices.filter { chunks[it].contains(query, ignoreCase = true) }
+     val matches = if (pdf) pdfMatches.orEmpty() else remember(query, layout, text) {
+      layout?.matchingPages(text, query).orEmpty()
      }
-     if(pdf && Build.VERSION.SDK_INT<35)Text(if(arabic)"بحث PDF يتطلب Android 15 أو أحدث" else "PDF search requires Android 15+")
-     if(pdf&&pdfMatches==null&&query.isNotBlank())LinearProgressIndicator(Modifier.fillMaxWidth())
-     if(query.isNotBlank()&&matches.isEmpty()&&(!pdf||pdfMatches!=null))Text(if(arabic)"لا توجد نتائج" else "No matches")
-     LazyColumn(Modifier.heightIn(max=280.dp)){items(matches){i->TextButton(onClick={searchOpen=false;readerScope.launch{jump(i)}}){Text("${i+1}: "+if(pdf)"" else chunks[i].take(100))}}}
+     if (pdf && Build.VERSION.SDK_INT < 35) {
+      Text(if (arabic) "بحث PDF يتطلب Android 15 أو أحدث" else "PDF search requires Android 15+")
+     }
+     if (pdf && pdfMatches == null && query.isNotBlank()) LinearProgressIndicator(Modifier.fillMaxWidth())
+     if (query.isNotBlank() && matches.isEmpty() && (!pdf || pdfMatches != null)) {
+      Text(if (arabic) "لا توجد نتائج" else "No matches")
+     }
+     LazyColumn(Modifier.heightIn(max = 280.dp)) {
+      items(matches) { index ->
+       TextButton(onClick = {
+        searchOpen = false
+        readerScope.launch { jump(index) }
+       }) { Text("${index + 1}: " + if (pdf) "" else chunks[index].take(100)) }
+      }
+     }
     }},confirmButton={TextButton(onClick={searchOpen=false}){Text(if(arabic)"إغلاق" else "Close")}})
-    if(noteOpen)AlertDialog(onDismissRequest={noteOpen=false},title={Text(if(arabic)"ملاحظة الصفحة" else "Page note")},text={OutlinedTextField(note,{note=it})},confirmButton={TextButton(onClick={prefs.edit().putString("note:"+book.path+":"+state.currentPage,note).apply();noteOpen=false}){Text(if(arabic)"حفظ" else "Save")}})
-    fun saveMark(index: Int, y: Float) {
+    if (noteOpen) {
+     val current = state.currentPage
+     val offset = remember(current) {
+      notes.keys.firstOrNull { (layout?.pageAt(it) ?: it) == current } ?: layout?.starts?.get(current) ?: current
+     }
+     var note by remember(offset) { mutableStateOf(notes[offset].orEmpty()) }
+     AlertDialog(
+      onDismissRequest = { noteOpen = false },
+      title = { Text(if (arabic) "ملاحظة الصفحة" else "Page note") },
+      text = { OutlinedTextField(note, { note = it }) },
+      confirmButton = {
+       TextButton(onClick = {
+        prefs.edit().putString(notePrefix + offset, note).apply()
+        notes = notes + (offset to note)
+        noteOpen = false
+       }) { Text(if (arabic) "حفظ" else "Save") }
+      }
+     )
+    }
+    fun saveMark(index: Int, y: Float, hit: Int?) {
      val position = y.coerceIn(0f, 1f)
-     markers = markers.filterNot { it.page == index && it.position == position }.toSet() +
-      PageMark(index, position, markColor)
+     val anchor = if (layout == null) index else layout.starts[index] + (hit ?: 0)
+     markers = markers.filterNot { it.page == anchor && it.position == position }.toSet() +
+      PageMark(anchor, position, markColor)
      persistMarks()
      markMode = false
     }
     val body: @Composable (Int)->Unit = { index ->
-     val offset=if(useContinuous)0f else if(dual && !vertical && state.layoutInfo.visiblePagesInfo.size>=2)abs(state.currentPageOffsetFraction) else abs(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(0f,1f)
-     Box(Modifier.fillMaxSize().clipToBounds().pointerInput(index,markMode,selectionMode){if(!selectionMode)detectTapGestures(onTap={if(markMode){saveMark(index,it.y/size.height);controls=true}else controls=!controls},onDoubleTap={tap->if(zoom>1.01f){zoom=1f;pan=Offset.Zero}else{zoom=2.5f;pan=(Offset(size.width/2f,size.height/2f)-tap)*1.5f};controls=false})}.pointerInput(index,selectionMode){if(!selectionMode)awaitEachGesture {
+     val offset = if (useContinuous) 0f
+      else if (useSpread && state.layoutInfo.visiblePagesInfo.size >= 2) abs(state.currentPageOffsetFraction)
+      else abs(state.currentPage - index + state.currentPageOffsetFraction).coerceIn(0f, 1f)
+     var textMetrics by remember(index) { mutableStateOf<TextLayoutResult?>(null) }
+     val marginPx = with(density) { margin.dp.roundToPx() }
+     val taps = Modifier.pointerInput(index, markMode, selectionMode, marginPx) {
+      if (!selectionMode) detectTapGestures(
+       onTap = { tap ->
+        if (markMode) {
+         val hit = textMetrics?.let {
+          it.getLineStart(it.getLineForVerticalPosition((tap.y - marginPx).coerceAtLeast(0f)))
+         }
+         saveMark(index, tap.y / size.height.coerceAtLeast(1), hit)
+         controls = true
+        } else controls = !controls
+       },
+       onDoubleTap = { tap ->
+        if (zoom > 1.01f) {
+         zoom = 1f
+         pan = Offset.Zero
+        } else {
+         zoom = 2.5f
+         pan = (Offset(size.width / 2f, size.height / 2f) - tap) * 1.5f
+        }
+        controls = false
+       }
+      )
+     }
+     Box(Modifier.fillMaxSize().clipToBounds().then(taps).pointerInput(index, selectionMode) {
+      if (!selectionMode) awaitEachGesture {
       awaitFirstDown(requireUnconsumed=false)
       var dragging=false
       var accumulated=Offset.Zero
@@ -1462,68 +1671,72 @@ class MainActivity : ComponentActivity() {
        else Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){if(failed)Column(horizontalAlignment=Alignment.CenterHorizontally){Text(if(arabic)"تعذر عرض الصفحة" else "Unable to render page");TextButton(onClick={pageRetry++}){Text(if(arabic)"إعادة المحاولة" else "Retry")}}else CircularProgressIndicator()}
       }
       else {
-       val styled = remember(chunks[index], highlights, passages, epubIndex, index) {
+       val charStart = requireNotNull(layout).starts[index]
+       val styled = remember(chunks[index], highlights, passages, epubIndex, index, charStart) {
         val base = ReaderExtras.annotate(chunks[index], highlights, markColors)
-        val annotated = PassageStore.annotate(base, index, passages, markColors)
-        epubIndex?.styleHeadings(annotated, index) ?: annotated
+        val annotated = PassageStore.annotate(base, index, passages, markColors, charStart, text)
+        epubIndex?.styleHeadingsAt(annotated, charStart) ?: annotated
        }
-       val textStyle = MaterialTheme.typography.bodyLarge.copy(
-        color = inkColor,
-        fontSize = fontSize.sp,
-        lineHeight = (fontSize * spacing).sp,
-        fontFamily = family(readerFamily)
-       )
+       val spoken = speechRange.takeIf { index == speechPage }
+       val painted = remember(styled, spoken) {
+        if (spoken == null || spoken.first < 0 || spoken.last >= styled.length) styled
+        else buildAnnotatedString {
+         append(styled)
+         addStyle(SpanStyle(background = Color(0xFFEDAB3C).copy(alpha = .42f)), spoken.first, spoken.last + 1)
+        }
+       }
+       val inkStyle = textStyle.copy(color = inkColor)
        if (selectionMode) {
         SelectableReadingPage(
-         styled, index, textStyle, margin, arabic, markColors,
+         painted, index, inkStyle, margin, arabic, markColors,
          { entry ->
           passages = passages + entry
           PassageStore.save(prefs, book.path, passages)
          },
-         { selectionMode = false; controls = true }
+         { selectionMode = false; controls = true },
+         pageStart = charStart
         )
-       } else if (epubIndex != null) {
-        val target = epubTextAnchor ?: initialEpubAbsolute
-        val inside = target?.takeIf { it / EPUB_PAGE_CHARS == index }?.rem(EPUB_PAGE_CHARS) ?: 0
-        key(index, epubTextRestoreCount) {
-         EpubSyncedText(
-          styled,
-          textStyle,
-          margin.dp,
-          inside,
-          trackPosition = index == state.settledPage && !richEpub && epubJump == null
-         ) { offset ->
-          epubIndex.locationAt(index * EPUB_PAGE_CHARS + offset)?.let(::setEpubLocation)
-         }
-        }
        } else {
-        Text(styled, Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(margin.dp),
-         style = textStyle)
+        Text(
+         painted, Modifier.fillMaxSize().padding(margin.dp),
+         style = inkStyle,
+         onTextLayout = { textMetrics = it }
+        )
        }
-
       }
       if(effect==4 && !vertical && !useContinuous && zoom<=1.01f && offset>.001f)PaperFoldOverlay(offset,arabic!=((state.currentPage-index+state.currentPageOffsetFraction)>0),paperColor)
       Canvas(Modifier.fillMaxSize()) {
-       markers.filter { it.page == index }.forEach { mark ->
-        val y = mark.position * size.height
+       markers.filter { markedPage(it) == index }.forEach { mark ->
+        val metrics = textMetrics
+        val y = if (layout != null && metrics != null && !selectionMode) {
+         val local = (mark.page - layout.starts[index]).coerceIn(0, chunks[index].lastIndex.coerceAtLeast(0))
+         val line = metrics.getLineForOffset(local)
+         (marginPx + metrics.getLineBottom(line)).coerceIn(0f, size.height)
+        } else mark.position * size.height
         drawLine(markColors[mark.color].copy(alpha = .65f), Offset(0f, y), Offset(size.width, y), 8f)
        }
       }
       }
      }
     }
-    BoxWithConstraints(Modifier.fillMaxSize()){
-     if(useContinuous){LazyColumn(Modifier.fillMaxSize(),state=continuousList,userScrollEnabled=zoom<=1.01f&&!markMode){items(total){i->Box(Modifier.fillMaxWidth().height(maxHeight)){body(i)}}}}
-     else if(!vertical && dual && (maxWidth>maxHeight || maxWidth>=720.dp)){
-      val width=maxWidth
-      HorizontalPager(state,Modifier.fillMaxSize(),pageSize=androidx.compose.foundation.pager.PageSize.Fixed((width-8.dp)/2),pageSpacing=8.dp,userScrollEnabled=zoom==1f && !markMode&&!selectionMode){body(it)}
-     }else if(vertical)VerticalPager(state,Modifier.fillMaxSize(),userScrollEnabled=zoom==1f && !markMode&&!selectionMode){body(it)}else HorizontalPager(state,Modifier.fillMaxSize(),userScrollEnabled=zoom==1f && !markMode&&!selectionMode){body(it)}
+    val pageDrag = zoom == 1f && !markMode && !selectionMode
+    when {
+     useContinuous -> LazyColumn(
+      Modifier.fillMaxSize(), state = continuousList, userScrollEnabled = zoom <= 1.01f && !markMode
+     ) { items(total) { index -> Box(Modifier.fillMaxWidth().height(maxHeight)) { body(index) } } }
+     useSpread -> HorizontalPager(
+      state, Modifier.fillMaxSize(),
+      pageSize = androidx.compose.foundation.pager.PageSize.Fixed(pageWidth),
+      pageSpacing = 8.dp,
+      userScrollEnabled = pageDrag
+     ) { body(it) }
+     vertical -> VerticalPager(state, Modifier.fillMaxSize(), userScrollEnabled = pageDrag) { body(it) }
+     else -> HorizontalPager(state, Modifier.fillMaxSize(), userScrollEnabled = pageDrag) { body(it) }
     }
     val seekScope=rememberCoroutineScope()
     var previewPage by remember(book.path){mutableStateOf<Int?>(null)}
     var jumpJob by remember(book.path){mutableStateOf<Job?>(null)}
     val displayed=previewPage ?: state.currentPage
-    val progress=if(total<=1)1f else displayed.toFloat()/(total-1)
     if(warmth>0f)Box(Modifier.matchParentSize().background(Color(0xFFFFA040).copy(alpha=warmth)))
     val toolbarBase=if(pdf){if(invertPdf)Color(0xFF171717)else Color.White}else paperColor
     val toolbarInk=if(toolbarBase.luminance()>=.179f)Color.Black else Color.White
@@ -1545,12 +1758,32 @@ class MainActivity : ComponentActivity() {
        if(!comic && (!pdf || Build.VERSION.SDK_INT>=35))ReaderToolButton(ink=toolbarInk,onClick={searchOpen=true}){Text(if(arabic)"بحث" else "Search")}
        if(epub)ReaderToolButton(ink=toolbarInk,onClick={richEpub=true}){Text(if(arabic)"EPUB الأصلي والفهرس" else "EPUB layout and contents")}
        ReaderToolButton(ink=toolbarInk,onClick={annotationOpen=true}){Text(if(arabic)"علامات وملاحظات" else "Annotations")}
-       if(!pdf){ReaderToolButton(ink=toolbarInk,onClick={selectionMode=!selectionMode}){Text(if(selectionMode){if(arabic)"إنهاء التحديد" else "End selection"}else{if(arabic)"تحديد النص" else "Select text"})};ReaderToolButton(ink=toolbarInk,onClick={speaker.toggle(chunks[state.currentPage],arabic)}){Text(if(arabic)"قراءة صوتية" else "Read aloud")};ReaderToolButton(ink=toolbarInk,onClick={toolsOpen=true}){Text(if(arabic)"أدوات" else "Tools")};ReaderToolButton(ink=toolbarInk,onClick={highlightOpen=true}){Text(if(arabic)"تظليل" else "Highlight")}}
+       if (speaker != null) {
+        ReaderToolButton(ink = toolbarInk, onClick = { selectionMode = !selectionMode }) {
+         val label = if (selectionMode) {
+          if (arabic) "إنهاء التحديد" else "End selection"
+         } else if (arabic) "تحديد النص" else "Select text"
+         Text(label)
+        }
+        ReaderToolButton(ink = toolbarInk, onClick = {
+         speechPage = state.currentPage
+         speaker.start(chunks[speechPage], arabic) { speechProblem = it }
+        }) { Text(if (arabic) "قراءة صوتية" else "Read aloud") }
+        ReaderToolButton(ink = toolbarInk, onClick = { speaker.stop() }) {
+         Text(if (arabic) "إيقاف الصوت" else "Stop reading")
+        }
+        ReaderToolButton(ink = toolbarInk, onClick = { toolsOpen = true }) {
+         Text(if (arabic) "أدوات" else "Tools")
+        }
+        ReaderToolButton(ink = toolbarInk, onClick = { highlightOpen = true }) {
+         Text(if (arabic) "تظليل" else "Highlight")
+        }
+       }
        ReaderToolButton(ink=toolbarInk,onClick={noteOpen=true}){Text(if(arabic)"ملاحظة" else "Note")}
        ReaderToolButton(ink=toolbarInk,onClick={markColor=(markColor+1)%4;prefs.edit().putInt("markColor",markColor).apply()}){Box(Modifier.size(22.dp).background(markColors[markColor],RoundedCornerShape(5.dp)))}
        ReaderToolButton(ink=toolbarInk,onClick={markMode=true;controls=false}){Text(if(arabic)"تحديد موضع" else "Mark position")}
        ReaderToolButton(ink = toolbarInk, onClick = {
-        markers = markers.filterNot { it.page == state.currentPage }.toSet()
+        markers = markers.filterNot { markedPage(it) == state.currentPage }.toSet()
         persistMarks()
        }) { Text(if (arabic) "مسح العلامة" else "Clear mark") }
       }

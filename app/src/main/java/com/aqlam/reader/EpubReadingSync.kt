@@ -1,20 +1,9 @@
 package com.aqlam.reader
 
 import android.content.SharedPreferences
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import kotlin.math.roundToInt
 
 internal const val EPUB_PAGE_CHARS = 1_600
@@ -45,7 +34,10 @@ internal class EpubTextIndex(
     val ready: Boolean get() = text.isNotBlank()
 
     fun styleHeadings(page: AnnotatedString, pageIndex: Int): AnnotatedString {
-        val start = pageIndex * EPUB_PAGE_CHARS
+        return styleHeadingsAt(page, pageIndex * EPUB_PAGE_CHARS)
+    }
+
+    fun styleHeadingsAt(page: AnnotatedString, start: Int): AnnotatedString {
         return AnnotatedString.Builder(page).apply {
             headings.asSequence().filter { it.start < start + page.length && it.end > start }.forEach { heading ->
                 addStyle(SpanStyle(fontWeight = FontWeight.Bold),
@@ -104,44 +96,4 @@ internal fun writeEpubLocation(prefs: SharedPreferences, file: String, location:
     if (location.chapter < 0 || !location.fraction.isFinite()) return
     prefs.edit().putInt("epubSyncChapter:" + file, location.chapter)
         .putFloat("epubSyncFraction:" + file, location.fraction.coerceIn(0f, 1f)).apply()
-}
-
-private fun visibleEpubOffset(layout: TextLayoutResult, scroll: ScrollState): Int {
-    val line = layout.getLineForVerticalPosition(scroll.value.toFloat())
-    return layout.getLineStart(line)
-}
-
-/** Applies the requested intra-page position on entry and reports user-visible offsets only after a scroll. */
-@Composable internal fun EpubSyncedText(
-    text: AnnotatedString,
-    textStyle: TextStyle,
-    margin: Dp,
-    initialOffset: Int,
-    trackPosition: Boolean,
-    onOffset: (Int) -> Unit,
-) {
-    val scroll = rememberScrollState()
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var initialized by remember { mutableStateOf(false) }
-    val latestOffset by rememberUpdatedState(onOffset)
-    LaunchedEffect(layout, scroll.maxValue, initialOffset) {
-        val result = layout ?: return@LaunchedEffect
-        if (initialized || scroll.maxValue == Int.MAX_VALUE) return@LaunchedEffect
-        val line = result.getLineForOffset(initialOffset.coerceIn(0, text.length))
-        scroll.scrollTo(result.getLineTop(line).roundToInt().coerceIn(0, scroll.maxValue))
-        initialized = true
-    }
-    LaunchedEffect(trackPosition, initialized) {
-        if (!trackPosition || !initialized) return@LaunchedEffect
-        var userScrolled = false
-        snapshotFlow { scroll.value to scroll.isScrollInProgress }.collect { (_, scrolling) ->
-            if (scrolling) userScrolled = true
-            else if (userScrolled) {
-                userScrolled = false
-                layout?.let { result -> latestOffset(visibleEpubOffset(result, scroll)) }
-            }
-        }
-    }
-    Text(text, Modifier.fillMaxSize().verticalScroll(scroll).padding(margin), style = textStyle,
-        onTextLayout = { layout = it })
 }

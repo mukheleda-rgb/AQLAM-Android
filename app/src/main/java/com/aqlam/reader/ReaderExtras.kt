@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,12 +25,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
-internal class ReaderSpeaker(context:Context){
- private var ready=false
- private val engine=TextToSpeech(context.applicationContext){ready=it==TextToSpeech.SUCCESS}
- fun toggle(text:String,arabic:Boolean){if(!ready)return;if(engine.isSpeaking){engine.stop();return};engine.language=if(arabic)java.util.Locale("ar") else java.util.Locale.ENGLISH;engine.speak(text.take(3900),TextToSpeech.QUEUE_FLUSH,null,"aqlam")}
- fun close(){engine.stop();engine.shutdown()}
-}
 internal object ReaderExtras{
  fun comicPage(path:String,index:Int,width:Int):Pair<Bitmap?,Int> = try{ZipFile(path).use{zip->
   val entries=zip.entries().asSequence().filter{!it.isDirectory&&it.name.substringAfterLast('.').lowercase() in setOf("jpg","jpeg","png","webp")&&it.size in 1..30_000_000}.sortedBy{it.name.lowercase()}.take(3000).toList()

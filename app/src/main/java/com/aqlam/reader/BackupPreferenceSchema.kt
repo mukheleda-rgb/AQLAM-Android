@@ -104,7 +104,16 @@ internal object BackupPreferenceSchema {
             key.startsWith("epubSyncFraction:") -> float(value).also { require(it in 0f..1f) }
             key in readerFloats -> float(value).also { validateReaderFloat(key, it) }
             key in readerOptions -> value.also { require(it is Int && it in readerOptions.getValue(key)) }
-            key.startsWith("marks:") -> value.also {
+            key.startsWith("textOffset:") -> value.also { require(it is Int && it >= 0) }
+            key.startsWith("textNotesMigrated:") || key.startsWith("textMarksMigrated:") ->
+                value.also { require(it is Boolean) }
+            key.startsWith("textNote:") -> value.also {
+                val remainder = key.removePrefix("textNote:")
+                require(remainder.substringBeforeLast(':', "").isNotBlank() &&
+                    (remainder.substringAfterLast(':', "").toIntOrNull() ?: -1) >= 0)
+                require(it is String)
+            }
+            key.startsWith("marks:") || key.startsWith("textPageMarks:") -> value.also {
                 val fallback = (values["markColor"] as? Int ?: 0).coerceIn(0, 3)
                 strings(array(it)).forEach { mark -> PageMark.decode(mark, fallback) }
             }
@@ -145,7 +154,14 @@ internal object BackupPreferenceSchema {
             require(page is Int && page >= 0)
             require(start is Int && end is Int && start >= 0 && end > start)
             require(color is Int && color in 0..3)
-            require(entry.get("quote") is String)
+            val quote = entry.get("quote")
+            require(quote is String)
+            if (entry.has("absoluteStart") || entry.has("absoluteEnd")) {
+                val absoluteStart = entry.get("absoluteStart")
+                val absoluteEnd = entry.get("absoluteEnd")
+                require(absoluteStart is Int && absoluteEnd is Int &&
+                    PassageOffsets.isRange(absoluteStart, absoluteEnd, quote))
+            }
         }
     }
 }
