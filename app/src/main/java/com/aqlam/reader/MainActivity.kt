@@ -440,11 +440,12 @@ class MainActivity : ComponentActivity() {
     prefs.registerOnSharedPreferenceChangeListener(listener)
     onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
    }
-   val titleMotion = rememberAqlamMotionAllowed(
-    visible = reader == null && effects,
+   val motionAllowed = rememberAqlamMotionAllowed(
+    visible = reader == null,
     paused = !foreground,
     reduceMotion = reduceMotion
    )
+   val titleMotion = effects && motionAllowed
    val phase = if (titleMotion) {
     val pulse = rememberInfiniteTransition(label = "title")
     pulse.animateFloat(
@@ -569,8 +570,8 @@ class MainActivity : ComponentActivity() {
     } else Scaffold { padding ->
      BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
       val screenWidth = maxWidth
-       val screenHeight = maxHeight
-       val wide = maxWidth >= 840.dp
+      val screenHeight = maxHeight
+      val wide = maxWidth >= 840.dp
       val short = maxHeight < 480.dp
       Row(Modifier.fillMaxSize()) {
        if(wide) { NavigationRail { tabs.forEachIndexed { i, title -> NavigationRailItem(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title)}) } } }
@@ -621,7 +622,7 @@ class MainActivity : ComponentActivity() {
         }else Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize().then(if (blur > 0f) Modifier.blur(blur.dp) else Modifier),contentScale=ContentScale.Crop)
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=dim)))
        }
-       Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().fillMaxHeight().graphicsLayer{val d=abs(pager.currentPage-page+pager.currentPageOffsetFraction).coerceIn(0f,1f);when(if (titleMotion) tabEffect else 0){1->alpha=1f-.65f*d;2->{scaleX=1f-.1f*d;scaleY=scaleX};3->translationY=40f*d}}.then(if(page==1 || page==2) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+       Column(Modifier.widthIn(max=if(wide) 900.dp else 600.dp).fillMaxWidth().fillMaxHeight().graphicsLayer{val d=abs(pager.currentPage-page+pager.currentPageOffsetFraction).coerceIn(0f,1f);when(if (motionAllowed) tabEffect else 0){1->alpha=1f-.65f*d;2->{scaleX=1f-.1f*d;scaleY=scaleX};3->translationY=40f*d}}.then(if(page==1 || page==2) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if(page==3) { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){DownloadPanel(downloads,arabic,Modifier.weight(1f));ScanPaper(arabic,library,Modifier.weight(1f)){scan(force = true)}}; OnlineBooks(arabic,opacity,library,downloads){scan(force = true)} } else if(page==4) {
          Text(if(arabic)"الإعدادات" else "Settings",style=MaterialTheme.typography.headlineSmall)
          Text(if(arabic)"تخصيص أقلام" else "Personalize AQLAM",style=MaterialTheme.typography.bodySmall)
