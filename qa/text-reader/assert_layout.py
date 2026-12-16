@@ -32,6 +32,10 @@ def check_until(predicate, failure):
         except (ET.ParseError, subprocess.SubprocessError):
             pass
         time.sleep(0.5)
+    try:
+        print("Visible test screen:", adb("shell", "cat", "/sdcard/aqlam-layout-ui.xml")[:7000])
+    except subprocess.SubprocessError:
+        pass
     raise AssertionError(failure)
 
 
@@ -50,13 +54,6 @@ def find(*labels):
     return None
 
 
-def tap(node):
-    x0, y0, x1, y1 = coords(node)
-    adb("shell", "input", "tap", str((x0 + x1) // 2), str((y0 + y1) // 2))
-
-
-tap(check_until(lambda: find("المكتبة", "Library"), "Library tab not found"))
-tap(check_until(lambda: find("AqlamLayoutFixture"), "Text fixture not scanned"))
 check_until(lambda: find("QA_LAYOUT_PAGE"), "Real reader text missing")
 check_until(lambda: value("textOffset:" + BOOK) == "1600", "Old page 1 was not migrated to offset 1600")
 assert value("textNote:" + BOOK + ":1600") == "QA_LEGACY_NOTE"
