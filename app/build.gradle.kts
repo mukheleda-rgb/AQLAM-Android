@@ -4,6 +4,12 @@ plugins {
  id("org.jetbrains.kotlin.plugin.compose")
  id("org.jetbrains.kotlin.kapt")
 }
+val phoneSplits = providers.gradleProperty("phoneSplits").map(String::toBoolean).orElse(false)
+val releaseStore = providers.environmentVariable("KEYSTORE_PATH").orNull
+val storePasswordValue = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+val releaseAlias = providers.environmentVariable("KEY_ALIAS").orNull
+val keyPasswordValue = providers.environmentVariable("KEY_PASSWORD").orNull
+
 android {
  namespace = "com.aqlam.reader"
  compileSdk = 35
@@ -11,11 +17,43 @@ android {
   applicationId = "com.aqlam.reader"
   minSdk = 26
   targetSdk = 35
-  versionCode = 38
-  versionName = "1.0.0-rc4"
+  versionCode = 39
+  versionName = "1.0.0-rc5"
  }
  buildFeatures { compose = true }
- packaging { resources { excludes += setOf("META-INF/DEPENDENCIES","META-INF/LICENSE","META-INF/LICENSE.txt","META-INF/NOTICE","META-INF/NOTICE.txt","META-INF/INDEX.LIST","META-INF/versions/9/module-info.class") } }
+ packaging {
+  resources.excludes += setOf(
+   "META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE",
+   "META-INF/NOTICE.txt", "META-INF/INDEX.LIST", "META-INF/versions/9/module-info.class"
+  )
+ }
+ splits {
+  abi {
+   isEnable = phoneSplits.get()
+   reset()
+   include("arm64-v8a", "armeabi-v7a", "x86_64")
+   isUniversalApk = false
+  }
+ }
+ signingConfigs {
+  if (releaseStore != null) {
+   create("release") {
+    storeFile = file(releaseStore).also { require(it.isFile) { "Release keystore not found" } }
+    storePassword = requireNotNull(storePasswordValue?.takeIf { it.isNotBlank() })
+    keyAlias = requireNotNull(releaseAlias?.takeIf { it.isNotBlank() })
+    keyPassword = requireNotNull(keyPasswordValue?.takeIf { it.isNotBlank() })
+   }
+  }
+ }
+ buildTypes {
+  release {
+   isMinifyEnabled = true
+   isShrinkResources = true
+   proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+   // Without a managed release key the result is a QA build, not a stable update channel.
+   signingConfig = signingConfigs.getByName(if (releaseStore != null) "release" else "debug")
+  }
+ }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
 }
