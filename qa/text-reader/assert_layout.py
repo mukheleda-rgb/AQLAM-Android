@@ -27,7 +27,7 @@ def check_until(predicate, failure):
     for _ in range(30):
         try:
             previous = predicate()
-            if previous:
+            if previous is not None and previous is not False:
                 return previous
         except (ET.ParseError, subprocess.SubprocessError):
             pass
