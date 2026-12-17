@@ -89,7 +89,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.8.5")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20260814")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.activity:activity-compose:1.13.0")
