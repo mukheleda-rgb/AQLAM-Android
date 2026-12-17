@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallpaper_built_in">Built-in wallpapers</string>
+    <string name="wallpaper_blue">Deep blue</string>
+    <string name="wallpaper_waves">Waves</string>
+    <string name="wallpaper_arcs">Arcs</string>
+    <string name="wallpaper_filter_format">Color: %1$s</string>
+    <string name="wallpaper_original">Original</string>
+    <string name="wallpaper_teal">Teal</string>
+    <string name="wallpaper_violet">Violet</string>
+    <string name="wallpaper_warm">Warm</string>
+    <string name="wallpaper_mono">Monochrome</string>
+    <string name="wallpaper_custom">Use custom settings</string>
+</resources>

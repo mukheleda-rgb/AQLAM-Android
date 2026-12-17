@@ -106,7 +106,7 @@ jobs:
           PY
             bytes=$(stat -c %s "$apk")
             test "$bytes" -lt "$dbg_bytes"
-            cp "$apk" "apk-output/AQLAM-1.0.0-rc15-$abi-$variant.apk"
+            cp "$apk" "apk-output/AQLAM-1.0.0-rc16-$abi-$variant.apk"
             printf '%s %s: %s bytes, signer SHA-256 %s\n' "$abi" "$variant" "$bytes" "$digest" \
               | tee -a "$GITHUB_STEP_SUMMARY"
           done
@@ -120,8 +120,18 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: AQLAM-release-by-abi
-          path: apk-output/*.apk
+          name: AQLAM-phone-ARM64
+          path: apk-output/*-arm64-v8a-*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AQLAM-phone-ARMv7
+          path: apk-output/*-armeabi-v7a-*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AQLAM-emulator-x86_64
+          path: apk-output/*-x86_64-*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -148,7 +158,7 @@ jobs:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: AQLAM-release-by-abi
+          name: AQLAM-emulator-x86_64
           path: smoke-input/release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -204,7 +214,7 @@ jobs:
                       if bash qa/interface-design/smoke.sh; then
                         echo 'Bilingual settings search and section filtering verified.' >> "$GITHUB_STEP_SUMMARY"
                         if python3 qa/viewport/smoke.py; then
-                          echo 'Unified viewport and library action row verified.' >> "$GITHUB_STEP_SUMMARY"
+                          echo 'Bundled gallery and filter, unified viewport, and library action row verified.' >> "$GITHUB_STEP_SUMMARY"
                         else
                           adb logcat -d -t 350 > "$RUNNER_TEMP/viewport-logcat.txt"
                           exit 1

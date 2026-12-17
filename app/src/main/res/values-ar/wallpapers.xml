@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallpaper_built_in">الخلفيات المدمجة</string>
+    <string name="wallpaper_blue">أزرق عميق</string>
+    <string name="wallpaper_waves">أمواج</string>
+    <string name="wallpaper_arcs">أقواس</string>
+    <string name="wallpaper_filter_format">اللون: %1$s</string>
+    <string name="wallpaper_original">الأصلي</string>
+    <string name="wallpaper_teal">فيروزي</string>
+    <string name="wallpaper_violet">بنفسجي</string>
+    <string name="wallpaper_warm">دافئ</string>
+    <string name="wallpaper_mono">أحادي اللون</string>
+    <string name="wallpaper_custom">استخدام الخلفيات المخصصة</string>
+</resources>

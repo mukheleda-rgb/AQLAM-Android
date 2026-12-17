@@ -73,7 +73,8 @@ internal object SettingsSearch {
     private val terms = linkedMapOf(
         SettingsSectionKey.APPEARANCE to (
             "appearance theme color dark mode night reduce motion background unified panoramic image crop height " +
-                "position dim blur • المظهر الثيم لون ألوان الوضع الليلي ليلي داكن تقليل الحركة خلفية خلفيات موحدة " +
+                "position dim blur built-in wallpaper color filter • المظهر الثيم لون ألوان " +
+                "الوضع الليلي ليلي داكن تقليل الحركة خلفية خلفيات مدمجة فلتر مرشح موحدة " +
                 "بانورامية صورة قص ارتفاع موضع تعتيم تمويه"
             ),
         SettingsSectionKey.TYPOGRAPHY to (

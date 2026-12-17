@@ -115,3 +115,56 @@ enable, cancel = wait("Enable device scan", "Cancel")
 tap(cancel)
 wait("Choose folder", "Rescan", "Scan device")
 print("Unified header stays fixed, all three library tools share a row, and device scan requires consent.")
+
+# Reuse the disposable Debug device with no legacy selection for the gallery run.
+adb("shell", "am", "force-stop", PKG)
+adb("shell", "run-as", PKG, "rm", "-f", "files/bg7")
+fresh = (b'<map><boolean name="arabic" value="false"/><boolean name="dark" value="true"/>'
+         b'<boolean name="reduceMotion" value="true"/><float name="bgDim" value="0.0"/></map>')
+adb("shell", "-T", "run-as", PKG, "sh", "-c",
+    "'mkdir -p shared_prefs; cat > shared_prefs/mira.xml'", bytes_in=fresh)
+adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
+
+
+def color_header(expected):
+    until = time.monotonic() + 12
+    while time.monotonic() < until:
+        samples = header_pixels()
+        if expected(samples):
+            return samples
+        time.sleep(.4)
+    raise AssertionError(f"Unexpected bundled header colors: {samples}")
+
+
+settings, = wait("Settings")
+color_header(lambda samples: all(b > r + 8 and b > g + 5 for r, g, b in samples))
+tap(settings)
+
+
+def visible_or_scroll(name):
+    for _ in range(5):
+        node = find(walk(), name)
+        if node is not None:
+            l, t, r, b = rect(node)
+            if r - l > 8 and b - t > 24:
+                return node
+        size = adb("shell", "wm", "size").decode()
+        w, h = map(int, re.findall(r"(\d+)x(\d+)", size)[-1])
+        adb("shell", "input", "swipe", str(w//2), str(h*3//4), str(w//2), str(h//2), "380")
+    raise AssertionError(f"Missing {name} after scrolling")
+
+
+tap(visible_or_scroll("Waves"))
+tap(visible_or_scroll("Deep blue"))
+tap(visible_or_scroll("Color: Original"))
+monochrome, = wait("Monochrome")
+tap(monochrome)
+wait("Color: Monochrome")
+prefs = adb("exec-out", "run-as", PKG, "cat", "shared_prefs/mira.xml")
+assert b'name="bundledBackground">blue<' in prefs, prefs
+assert b'name="bundledBackgroundFilter">mono<' in prefs, prefs
+adb("shell", "am", "force-stop", PKG)
+adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
+wait("Library")
+color_header(lambda samples: all(max(r, g, b) - min(r, g, b) <= 4 for r, g, b in samples))
+print("Blue default is visible; gallery choice and monochrome filter persist after restarting.")

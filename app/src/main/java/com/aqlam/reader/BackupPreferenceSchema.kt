@@ -104,6 +104,12 @@ internal object BackupPreferenceSchema {
                     else -> require(it in 0f..100f)
                 }
             }
+            key == BuiltInBackground.PREFERENCE -> value.also {
+                require(it is String && BuiltInBackground.valid(it))
+            }
+            key == BackgroundFilter.PREFERENCE -> value.also {
+                require(it is String && BackgroundFilter.entries.any { filter -> filter.id == it })
+            }
             key in settingsSets -> value.also { require(it is Set<*> && it.all { item -> item is String }) }
             key == "shelves" -> value.also { shelves(array(it)) }
             key in setOf("recent", "homeOrder", "shelfOrder") || key.startsWith("bookOrder:") ->

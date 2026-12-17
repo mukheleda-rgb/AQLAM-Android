@@ -705,12 +705,34 @@ internal fun MainActivity.AqlamApp(
    var panoramic by remember { mutableStateOf(prefs.getBoolean("panoramic",false)) }
    var bgTarget by remember { mutableIntStateOf(0) }
    var bgRevision by remember { mutableIntStateOf(0) }
+   var builtInChoice by remember {
+    mutableStateOf(prefs.all[BuiltInBackground.PREFERENCE] as? String)
+   }
+   var builtInFilter by remember {
+    mutableStateOf(BackgroundFilter.resolve(prefs.all[BackgroundFilter.PREFERENCE] as? String))
+   }
+   val legacyBackgroundChoice = remember(bgRevision, unified, panoramic, builtInChoice) {
+    prefs.contains("unified") || prefs.contains("panoramic") ||
+     (0..7).any { File(filesDir, "bg$it").isFile }
+   }
+   val bundledBackground = BuiltInBackground.resolve(builtInChoice, legacyBackgroundChoice)
+   fun chooseBackground(choice: BuiltInBackground?) {
+    val saved = choice?.id ?: BuiltInBackground.CUSTOM
+    prefs.edit().putString(BuiltInBackground.PREFERENCE, saved).apply()
+    builtInChoice = saved
+   }
    var dim by remember { mutableFloatStateOf(prefs.getFloat("bgDim",.45f)) }
    var blur by remember { mutableFloatStateOf(prefs.getFloat("bgBlur",0f)) }
    val bgPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
     if(uri!=null) { val target=bgTarget; scope.launch {
      val ok=withContext(Dispatchers.IO) { try { contentResolver.openInputStream(uri)?.use { input -> File(filesDir,"bg"+target).outputStream().use { input.copyTo(it) } } != null } catch(e:Exception){false} }
-     if(ok) bgRevision++
+     if (ok) {
+      chooseBackground(null)
+      unified = target == 7
+      panoramic = target == 6
+      prefs.edit().putBoolean("unified", unified).putBoolean("panoramic", panoramic).apply()
+      bgRevision++
+     }
     } }
    }
    var reduceMotion by remember { mutableStateOf(prefs.getBoolean("reduceMotion", false)) }
@@ -851,8 +873,24 @@ internal fun MainActivity.AqlamApp(
       val density = LocalDensity.current
       val fixedWidth = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
       val fixedHeight = with(density) { maxHeight.roundToPx() }.coerceAtLeast(1)
-      val fixedFile = if (backgroundMode == AqlamBackgroundMode.UNIFIED) File(filesDir, "bg7") else null
+      val fixedFile = if (bundledBackground == null && backgroundMode == AqlamBackgroundMode.UNIFIED) {
+       File(filesDir, "bg7")
+      } else null
       val fixedBackground by rememberSampledAqlamBackground(fixedFile, fixedWidth, fixedHeight, bgRevision)
+      val fixedChrome = fixedBackground != null || bundledBackground != null
+      bundledBackground?.let { background ->
+       key(background) {
+        AqlamBuiltInBackdrop(
+         background,
+         builtInFilter,
+         Modifier.matchParentSize().then(if (blur > 0f) Modifier.blur(blur.dp) else Modifier),
+        )
+       }
+       val scrim = if (dark) Color.Black.copy(alpha = dim.coerceAtLeast(.28f)) else {
+        MaterialTheme.colorScheme.surface.copy(alpha = .82f + .18f * dim.coerceIn(0f, 1f))
+       }
+       Box(Modifier.matchParentSize().background(scrim))
+      }
       fixedBackground?.let { bitmap ->
        Image(
         bitmap.asImageBitmap(), null,
@@ -868,7 +906,7 @@ internal fun MainActivity.AqlamApp(
       val short = maxHeight < 480.dp
       Row(Modifier.fillMaxSize()) {
        if(wide) { NavigationRail(
-        containerColor = if (fixedBackground != null) Color.Transparent else NavigationRailDefaults.ContainerColor,
+        containerColor = if (fixedChrome) Color.Transparent else NavigationRailDefaults.ContainerColor,
         contentColor = MaterialTheme.colorScheme.onSurface
        ) { tabs.forEachIndexed { i, title -> NavigationRailItem(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title)}) } } }
      Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment=Alignment.CenterHorizontally) {
@@ -888,20 +926,22 @@ internal fun MainActivity.AqlamApp(
       Text("by MOKHALAD", fontSize=12.sp)
       if(!wide) TabRow(
        selectedTabIndex = pager.currentPage,
-       containerColor = if (fixedBackground != null) Color.Transparent else TabRowDefaults.primaryContainerColor,
+       containerColor = if (fixedChrome) Color.Transparent else TabRowDefaults.primaryContainerColor,
        contentColor = TabRowDefaults.primaryContentColor,
       ) {
        tabs.forEachIndexed { i, title -> Tab(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title)}) }
       }
       val viewportWidth = with(density) { screenWidth.roundToPx() }.coerceAtLeast(1)
       val viewportHeight = with(density) { screenHeight.roundToPx() }.coerceAtLeast(1)
-      val panoramaFile = if (backgroundMode == AqlamBackgroundMode.PANORAMA) File(filesDir, "bg6") else null
+      val panoramaFile = if (bundledBackground == null && backgroundMode == AqlamBackgroundMode.PANORAMA) {
+       File(filesDir, "bg6")
+      } else null
       val panoramaBackground by rememberSampledAqlamBackground(
        panoramaFile, viewportWidth * tabs.size, viewportHeight, bgRevision
       )
       HorizontalPager(state=pager,modifier=Modifier.weight(1f)) { page ->
        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
-       val perTabFile = if (backgroundMode == AqlamBackgroundMode.PER_TAB) {
+       val perTabFile = if (bundledBackground == null && backgroundMode == AqlamBackgroundMode.PER_TAB) {
         File(filesDir, "bg" + backgroundSlot(page))
        } else null
        val tabBitmap by rememberSampledAqlamBackground(
@@ -965,12 +1005,39 @@ internal fun MainActivity.AqlamApp(
           var expanded by remember { mutableStateOf(false) }
          Box { Button(onClick={expanded=true}) { Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(18.dp).background(colors[theme])); Spacer(Modifier.width(8.dp)); Text(names[theme]) } }; DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) { names.forEachIndexed { i,n -> DropdownMenuItem(text={Row(verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(22.dp).background(colors[i])); Spacer(Modifier.width(12.dp)); Text(n) }},onClick={theme=i;expanded=false;prefs.edit().putInt("theme",i).apply()}) } } }
           HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-          Row(verticalAlignment=Alignment.CenterVertically){Text(labels.getString(R.string.local_ui_unified_background),Modifier.weight(1f));Switch(unified,{unified=it;if(it)panoramic=false;prefs.edit().putBoolean("unified",it).putBoolean("panoramic",panoramic).apply()})}
+          AqlamBuiltInBackgroundSettings(
+           labels = labels,
+           selection = bundledBackground,
+           filter = builtInFilter,
+           onSelect = ::chooseBackground,
+           onFilter = {
+            builtInFilter = it
+            prefs.edit().putString(BackgroundFilter.PREFERENCE, it.id).apply()
+           },
+          )
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+          Row(verticalAlignment = Alignment.CenterVertically) {
+           Text(labels.getString(R.string.local_ui_unified_background), Modifier.weight(1f))
+           Switch(unified && bundledBackground == null, { enabled ->
+            chooseBackground(null)
+            unified = enabled
+            if (enabled) panoramic = false
+            prefs.edit().putBoolean("unified", unified).putBoolean("panoramic", panoramic).apply()
+           })
+          }
          TextButton(onClick={bgTarget=7;bgPicker.launch(arrayOf("image/*"))}){Text(labels.getString(R.string.local_ui_choose_unified_image))}
-          Row(verticalAlignment=Alignment.CenterVertically){Text(labels.getString(R.string.local_ui_panoramic_background),Modifier.weight(1f));Switch(panoramic,{panoramic=it;if(it)unified=false;prefs.edit().putBoolean("panoramic",it).putBoolean("unified",unified).apply()})}
+          Row(verticalAlignment = Alignment.CenterVertically) {
+           Text(labels.getString(R.string.local_ui_panoramic_background), Modifier.weight(1f))
+           Switch(panoramic && bundledBackground == null, { enabled ->
+            chooseBackground(null)
+            panoramic = enabled
+            if (enabled) unified = false
+            prefs.edit().putBoolean("panoramic", panoramic).putBoolean("unified", unified).apply()
+           })
+          }
          TextButton(onClick={bgTarget=6;bgPicker.launch(arrayOf("image/*"))}){Text(labels.getString(R.string.local_ui_choose_panoramic_image))}
          tabs.forEachIndexed { i,label -> Row(verticalAlignment=Alignment.CenterVertically) { Text(label,Modifier.weight(1f));TextButton(onClick={bgTarget=backgroundSlot(i);bgPicker.launch(arrayOf("image/*"))}){Text(labels.getString(R.string.local_ui_image))};TextButton(onClick={File(filesDir,"bg"+backgroundSlot(i)).delete();bgRevision++}){Text(labels.getString(R.string.local_ui_remove))} } }
-          if(panoramic){
+          if (panoramic && bundledBackground == null) {
           Text(labels.getString(R.string.local_ui_panorama_crop))
           val preview = panoramaBackground
           preview?.let{bmp->val cropped=remember(bmp,cropHeight,cropY){val h=(bmp.height*cropHeight).toInt().coerceIn(1,bmp.height);Bitmap.createBitmap(bmp,0,((bmp.height-h)*cropY).toInt(),bmp.width,h)};Image(cropped.asImageBitmap(),null,Modifier.fillMaxWidth().height(100.dp),contentScale=ContentScale.Fit)}
