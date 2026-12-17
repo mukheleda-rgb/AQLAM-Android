@@ -216,7 +216,9 @@ jobs:
                         if python3 qa/viewport/smoke.py; then
                           echo 'Bundled gallery and filter, unified viewport, and library action row verified.' >> "$GITHUB_STEP_SUMMARY"
                         else
-                          adb logcat -d -t 350 > "$RUNNER_TEMP/viewport-logcat.txt"
+                          adb logcat -d -t 350 > "$RUNNER_TEMP/viewport-logcat.txt" || true
+                          adb exec-out screencap -p > "$RUNNER_TEMP/viewport-screen.png" || true
+                          adb exec-out cat /sdcard/aqlam-viewport.xml > "$RUNNER_TEMP/viewport-ui.xml" || true
                           exit 1
                         fi
                       else
@@ -266,3 +268,6 @@ jobs:
             ${{ runner.temp }}/library-management-logcat.txt
             ${{ runner.temp }}/access-security-logcat.txt
             ${{ runner.temp }}/interface-design-logcat.txt
+            ${{ runner.temp }}/viewport-logcat.txt
+            ${{ runner.temp }}/viewport-screen.png
+            ${{ runner.temp }}/viewport-ui.xml

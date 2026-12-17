@@ -139,21 +139,37 @@ def color_header(expected):
 settings, = wait("Settings")
 color_header(lambda samples: all(b > r + 8 and b > g + 5 for r, g, b in samples))
 tap(settings)
+search, = wait("Search settings")
+tap(search)
+adb("shell", "input", "text", "wallpaper")
+wait("Appearance, theme & backgrounds")
+adb("shell", "input", "keyevent", "4")
+wait("Search settings")
 
 
-def visible_or_scroll(name):
-    for _ in range(5):
-        node = find(walk(), name)
-        if node is not None:
-            l, t, r, b = rect(node)
-            if r - l > 8 and b - t > 24:
-                return node
+def visible_or_scroll(*names):
+    seen = []
+    for _ in range(7):
+        seen = walk()
+        for name in names:
+            node = find(seen, name)
+            if node is not None:
+                l, t, r, b = rect(node)
+                if r - l > 8 and b - t > 16:
+                    return node
+        settings_node = find(seen, "Settings")
+        if settings_node is not None:
+            left, top, right, bottom = rect(settings_node)
+            print("Settings navigation bounds:", (left, top, right, bottom))
         size = adb("shell", "wm", "size").decode()
         w, h = map(int, re.findall(r"(\d+)x(\d+)", size)[-1])
-        adb("shell", "input", "swipe", str(w//2), str(h*3//4), str(w//2), str(h//2), "380")
-    raise AssertionError(f"Missing {name} after scrolling")
+        adb("shell", "input", "swipe", str(w*3//4), str(h*4//5), str(w*3//4), str(h*3//5), "420")
+        time.sleep(.5)
+    seen = [n.get("text") or n.get("content-desc") for n in seen]
+    raise AssertionError(f"Missing {names} after scrolling; visible semantics: {[label for label in seen if label]}")
 
 
+visible_or_scroll("Built-in wallpapers")
 tap(visible_or_scroll("Waves"))
 tap(visible_or_scroll("Deep blue"))
 tap(visible_or_scroll("Color: Original"))
