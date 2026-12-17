@@ -36,13 +36,16 @@ public class FixtureProvider extends ContentProvider {
         File file = new File(getContext().getCacheDir(), "book-" + kind);
         try (FileOutputStream stream = new FileOutputStream(file)) {
             if ("pdf".equals(kind)) {
-                try (PdfDocument pdf = new PdfDocument()) {
+                PdfDocument pdf = new PdfDocument();
+                try {
                     PdfDocument.Page page = pdf.startPage(new PdfDocument.PageInfo.Builder(300, 440, 1).create());
                     Paint ink = new Paint();
                     ink.setTextSize(38);
                     page.getCanvas().drawText("QA PDF", 20, 100, ink);
                     pdf.finishPage(page);
                     pdf.writeTo(stream);
+                } finally {
+                    pdf.close();
                 }
             } else {
                 stream.write("AQLAM_OPEN_WITH_TEXT".getBytes(StandardCharsets.UTF_8));

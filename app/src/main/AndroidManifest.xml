@@ -42,6 +42,7 @@
         <!-- Dedicated entry point: only explicit book types, and only temporarily granted content URIs. -->
         <activity
             android:name=".ExternalReadingActivity"
+            android:label="@string/open_with_label"
             android:exported="true"
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|locale|layoutDirection|fontScale|density">

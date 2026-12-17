@@ -13,6 +13,7 @@ public class FilesActivity extends Activity {
         super.onCreate(state);
         TextView view = new TextView(this);
         view.setText("Open-with fixture origin");
+        view.setGravity(android.view.Gravity.CENTER);
         setContentView(view);
         if (state != null) return;
         String mode = getIntent().getStringExtra("mode");
