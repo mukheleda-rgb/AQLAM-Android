@@ -380,6 +380,10 @@ internal fun MainActivity.AqlamApp(
     readerPath = book.path
    }
    fun closeReader() {
+    if (activity is ExternalReadingActivity) {
+     activity.finish()
+     return
+    }
     if (reader == null || returning) return
     val origin = readerOrigin.coerceIn(0, 4)
     readerPath = null
@@ -398,6 +402,14 @@ internal fun MainActivity.AqlamApp(
    var metadataBook by remember { mutableStateOf<BookEntry?>(null) }
    var readingFilter by remember{mutableIntStateOf(0)}
    var autoMode by remember{mutableIntStateOf(prefs.getInt("autoMode",0).coerceIn(0,3))}
+   val incoming by inboundBook.collectAsState()
+   LaunchedEffect(incoming) {
+    val opened = incoming ?: return@LaunchedEffect
+    if (inboundBook.compareAndSet(opened, null)) {
+     openReader(opened)
+     scan(force = true)
+    }
+   }
    val launchRequest by readerRequests.collectAsState()
    LaunchedEffect(books, launchRequest, readerPath, returning, libraryReady) {
     if (returning) return@LaunchedEffect
@@ -835,7 +847,19 @@ internal fun MainActivity.AqlamApp(
    MaterialTheme(colorScheme = colorScheme, typography = typography) {
     CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
     var exitDialog by remember { mutableStateOf(false) }
+    if (receivingExternalBook) {
+     AlertDialog(
+      onDismissRequest = { activity.finish() },
+      title = { Text(labels.getString(R.string.open_with_loading)) },
+      text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+      confirmButton = {},
+     )
+    }
     BackHandler {
+     if (activity is ExternalReadingActivity) {
+      activity.finish()
+      return@BackHandler
+     }
      when(NavigationPolicy.back(reader!=null,pager.currentPage,returning||pager.isScrollInProgress)){
       BackAction.CLOSE_READER->closeReader()
       BackAction.HOME->{libraryModel.setSelection(emptySet());returning=true;scope.launch{try{pager.scrollToPage(0)}finally{returning=false}}}

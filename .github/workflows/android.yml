@@ -199,6 +199,8 @@ jobs:
           release=$(find smoke-input/release -maxdepth 1 -name '*-x86_64-*.apk' -print -quit)
           test -n "$release"
           debug=smoke-input/debug/app-debug.apk
+          bash qa/open-with/smoke.sh "$release"
+          echo 'Native PDF/TXT Open with, temporary grants, and Back verified.' >> "$GITHUB_STEP_SUMMARY"
           if bash qa/legacy-word/smoke.sh "$release"; then
             echo 'Legacy Word reader body verified on optimized x86_64.' >> "$GITHUB_STEP_SUMMARY"
             if bash qa/epub-mode/smoke.sh "$release"; then

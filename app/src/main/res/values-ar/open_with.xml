@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="open_with_loading">جارٍ فتح الكتاب…</string>
+    <string name="open_with_failed">تعذّر فتح الملف. تحقّق من إذن القراءة وصيغة الملف وحجمه (حتى ٢٥٠ ميغابايت).</string>
+</resources>

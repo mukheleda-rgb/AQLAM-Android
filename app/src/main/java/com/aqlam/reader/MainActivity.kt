@@ -97,6 +97,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collect
@@ -104,7 +105,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 internal data class BookEntry(val path: String, val name: String, val size: Long, val modified: Long)
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
  internal val repositories by lazy { AqlamRepositories(this) }
  internal val libraryModel by lazy { ViewModelProvider(this)[LibraryViewModel::class.java] }
  internal val shelvesModel by lazy { ViewModelProvider(this)[ShelvesViewModel::class.java] }
@@ -136,7 +137,31 @@ class MainActivity : ComponentActivity() {
  private var readerRequestSerial = 0L
  internal val readerRequests = MutableStateFlow<ReaderRequest?>(null)
 
+
+ internal val inboundBook = MutableStateFlow<BookEntry?>(null)
+ internal var receivingExternalBook by mutableStateOf(false)
+ private var inboundJob: kotlinx.coroutines.Job? = null
  private fun acceptReaderIntent(intent: Intent?) {
+  if (this is ExternalReadingActivity) {
+   inboundJob?.cancel()
+   inboundBook.value = null
+   receivingExternalBook = true
+   inboundJob = lifecycleScope.launch {
+    val result = withContext(Dispatchers.IO) { IncomingBook.copy(this@MainActivity, intent) }
+    receivingExternalBook = false
+    if (result == null) {
+     val arabic = repositories.settings.getBoolean("arabic", true)
+     val configuration = android.content.res.Configuration(resources.configuration).apply {
+      setLocale(if (arabic) java.util.Locale.forLanguageTag("ar") else java.util.Locale.ENGLISH)
+     }
+     showReaderMessage(createConfigurationContext(configuration).getString(R.string.open_with_failed))
+     if (readerModel.book.value == null) finish()
+    } else {
+     inboundBook.value = result
+    }
+   }
+   return
+  }
   val path = ReaderLaunchPolicy.requestedPath(intent) ?: return
   readerRequests.value = ReaderRequest(++readerRequestSerial, path)
  }
@@ -274,7 +299,13 @@ class MainActivity : ComponentActivity() {
       ExternalBook.prepare(this@MainActivity, File(book.path))
      }
      if (uri != null) {
-      startActivity(ExternalBook.viewIntent(uri, book.name))
+      val reader = ExternalBook.viewIntent(uri, book.name)
+       val chooser = Intent.createChooser(reader, null).apply {
+        putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(
+         android.content.ComponentName(this@MainActivity, ExternalReadingActivity::class.java)
+        ))
+       }
+       startActivity(chooser)
      } else {
       showReaderMessage(if (arabic) "تعذر تجهيز الملف" else "Unable to prepare the file")
      }

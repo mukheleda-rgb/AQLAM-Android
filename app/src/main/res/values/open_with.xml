@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="open_with_loading">Opening the book…</string>
+    <string name="open_with_failed">Could not open this file. Check access, format, and size (up to 250 MB).</string>
+</resources>

@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.aqlam.openwithfixture">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <queries>
+        <package android:name="com.aqlam.reader"/>
+    </queries>
+    <application android:label="QA Files" android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".FilesActivity" android:exported="true"/>
+        <provider android:name=".FixtureProvider" android:authorities="com.aqlam.openwithfixture.files"
+            android:exported="false" android:grantUriPermissions="true"/>
+    </application>
+</manifest>
