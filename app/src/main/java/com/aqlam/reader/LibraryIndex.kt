@@ -30,6 +30,7 @@ internal data class IndexedBook(
     @ColumnInfo(defaultValue = "0") val indexedVersion: Int = 0,
     val topicAr: String? = null,
     val topicEn: String? = null,
+    @ColumnInfo(defaultValue = "0") val addedAt: Long = 0,
 )
 
 @Fts4(tokenizer = FtsOptions.TOKENIZER_UNICODE61, prefix = [2, 3])
@@ -43,10 +44,10 @@ internal data class IndexedTopic(val path: String, val topicAr: String?, val top
 
 @Dao
 internal interface BookIndexDao {
-    @Query("SELECT path,title,size,modified,NULL AS sample,indexedVersion,topicAr,topicEn FROM books ORDER BY title COLLATE NOCASE")
+    @Query("SELECT path,title,size,modified,NULL AS sample,indexedVersion,topicAr,topicEn,addedAt FROM books ORDER BY title COLLATE NOCASE")
     suspend fun all(): List<IndexedBook>
 
-    @Query("SELECT path,title,size,modified,NULL AS sample,indexedVersion,topicAr,topicEn FROM books WHERE " +
+    @Query("SELECT path,title,size,modified,NULL AS sample,indexedVersion,topicAr,topicEn,addedAt FROM books WHERE " +
         SLOT_FILTER + " ORDER BY path LIMIT :maxRows")
     suspend fun pending(version: Int, root: String?, maxRows: Int): List<IndexedBook>
 
@@ -94,7 +95,7 @@ internal interface BookIndexDao {
     suspend fun remove(path: String)
 }
 
-@Database(entities = [IndexedBook::class, IndexedBookTerms::class], version = 2, exportSchema = false)
+@Database(entities = [IndexedBook::class, IndexedBookTerms::class], version = 3, exportSchema = false)
 internal abstract class LibraryIndex : RoomDatabase() {
     abstract fun dao(): BookIndexDao
 
@@ -104,12 +105,19 @@ internal abstract class LibraryIndex : RoomDatabase() {
      * A scan without shared-storage permission proves absence only under the private managed root.
      * Unaffected v1 rows and samples survive migration; only rows that must be rechecked are queued.
      */
-    suspend fun refresh(found: List<IndexedBook>, pruneMissing: Boolean = true, scannedLibraryRoot: String? = null): Boolean {
+    suspend fun refresh(
+        found: List<IndexedBook>,
+        pruneMissing: Boolean = true,
+        scannedLibraryRoot: String? = null,
+        relinkedPaths: Map<String, String> = emptyMap(),
+    ): Boolean {
         val prefix = scannedLibraryRoot?.trimEnd(File.separatorChar)?.plus(File.separator)
         return withTransaction {
             val dao = dao()
             val old = dao.all().associateBy { it.path }
             val scanned = found.associateBy { it.path }
+            val sourceByTarget = relinkedPaths.entries.associate { it.value to it.key }
+            val now = System.currentTimeMillis()
             val changed = scanned.values.filter { next ->
                 val prev = old[next.path]
                 prev == null || prev.modified != next.modified || prev.size != next.size || prev.title != next.title
@@ -119,7 +127,16 @@ internal abstract class LibraryIndex : RoomDatabase() {
                 dao.rowId(path)?.let { dao.removeTerms(it) }
             }
             removed.forEach { dao.remove(it) }
-            if (changed.isNotEmpty()) dao.put(changed.map { it.copy(sample = null, indexedVersion = 0, topicAr = null, topicEn = null) })
+            if (changed.isNotEmpty()) dao.put(changed.map { next ->
+                val previous = old[next.path] ?: sourceByTarget[next.path]?.let(old::get)
+                next.copy(
+                    sample = null,
+                    indexedVersion = 0,
+                    topicAr = null,
+                    topicEn = null,
+                    addedAt = RecentBooksPolicy.addedTime(previous?.addedAt, previous?.modified, now),
+                )
+            })
             scanned.keys.forEach { path ->
                 if (old[path]?.indexedVersion == -LIBRARY_INDEX_VERSION) dao.retry(path, -LIBRARY_INDEX_VERSION)
             }
@@ -193,10 +210,17 @@ internal abstract class LibraryIndex : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN addedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE books SET addedAt = modified")
+            }
+        }
+
         @Volatile private var database: LibraryIndex? = null
         fun open(context: Context): LibraryIndex = database ?: synchronized(this) {
             database ?: Room.databaseBuilder(context.applicationContext, LibraryIndex::class.java, "aqlam-index.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build().also { database = it }
         }
 

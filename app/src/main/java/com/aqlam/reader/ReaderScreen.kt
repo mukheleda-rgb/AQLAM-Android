@@ -4,6 +4,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.Canvas
@@ -448,9 +452,14 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
      }
     }
    }
-   var zoom by remember(state.currentPage) { mutableFloatStateOf(1f) }
+   var zoom by remember(state.currentPage, vertical, useContinuous, useSpread) { mutableFloatStateOf(1f) }
    var invertPdf by remember { mutableStateOf(prefs.getBoolean("invertPdf", false)) }
-   var pan by remember(state.currentPage) { mutableStateOf(Offset.Zero) }
+   var pan by remember(state.currentPage, vertical, useContinuous, useSpread) { mutableStateOf(Offset.Zero) }
+   var zoomOwner by remember(state.currentPage, vertical, useContinuous, useSpread) { mutableIntStateOf(-1) }
+   var transformJob by remember(state.currentPage, vertical, useContinuous, useSpread) { mutableStateOf<Job?>(null) }
+   DisposableEffect(state.currentPage, vertical, useContinuous, useSpread) {
+    onDispose { transformJob?.cancel() }
+   }
    val markKey = (if (pdf) "marks:" else "textPageMarks:") + book.path
    fun loadMarks(): Set<PageMark> {
     val fallback = prefs.getInt("markColor", 0).coerceIn(0, 3)
@@ -470,6 +479,25 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
    fun markedPage(mark: PageMark): Int = layout?.pageAt(mark.page) ?: mark.page
    var markMode by remember { mutableStateOf(false) }
    val readerScope=rememberCoroutineScope()
+   val edgeVertical = vertical || useContinuous
+   val rtlPages = LocalLayoutDirection.current == LayoutDirection.Rtl
+   fun animateTransform(index: Int, targetZoom: Float, targetPan: Offset, duration: Int) {
+    transformJob?.cancel()
+    val startZoom = if (zoomOwner == index) zoom else 1f
+    val startPan = if (zoomOwner == index) pan else Offset.Zero
+    zoomOwner = index
+    zoom = startZoom
+    pan = startPan
+    transformJob = readerScope.launch {
+     animate(0f, 1f, animationSpec = tween(duration, easing = LinearOutSlowInEasing)) { t, _ ->
+      zoom = startZoom + (targetZoom - startZoom) * t
+      pan = startPan + (targetPan - startPan) * t
+     }
+     zoom = targetZoom
+     pan = targetPan
+     if (targetZoom <= 1f) zoomOwner = -1
+    }
+   }
    var searchOpen by remember { mutableStateOf(false) }
    var toolsOpen by remember{mutableStateOf(false)}
    
@@ -635,55 +663,156 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
      else if (useSpread && state.layoutInfo.visiblePagesInfo.size >= 2) abs(state.currentPageOffsetFraction)
      else abs(state.currentPage - index + state.currentPageOffsetFraction).coerceIn(0f, 1f)
     var textMetrics by remember(index) { mutableStateOf<TextLayoutResult?>(null) }
+    var edgePull by remember(index) { mutableFloatStateOf(0f) }
+    val threshold = with(viewportDensity) { 96.dp.toPx() }
+    val pageZoom = if (zoomOwner == index) zoom else 1f
     val marginPx = with(viewportDensity) { margin.dp.roundToPx() }
-    val taps = Modifier.pointerInput(index, markMode, selectionMode, marginPx) {
+    val taps = Modifier.pointerInput(index, state.currentPage, markMode, selectionMode, marginPx, useSpread) {
      if (!selectionMode) detectTapGestures(
       onTap = { tap ->
        if (markMode) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val scale = if (zoomOwner == index) zoom else 1f
+        val translation = if (zoomOwner == index) pan else Offset.Zero
+        val local = center + (tap - center - translation) / scale
         val hit = textMetrics?.let {
-         it.getLineStart(it.getLineForVerticalPosition((tap.y - marginPx).coerceAtLeast(0f)))
+         it.getLineStart(it.getLineForVerticalPosition((local.y - marginPx).coerceAtLeast(0f)))
         }
-        saveMark(index, tap.y / size.height.coerceAtLeast(1), hit)
+        saveMark(index, local.y / size.height.coerceAtLeast(1), hit)
         controls = true
        } else controls = !controls
       },
       onDoubleTap = { tap ->
-       if (zoom > 1.01f) {
-        zoom = 1f
-        pan = Offset.Zero
-       } else {
-        zoom = 2.5f
-        pan = (Offset(size.width / 2f, size.height / 2f) - tap) * 1.5f
+       if (!markMode) {
+        if (zoomOwner == index && zoom > 1.01f) {
+         animateTransform(index, 1f, Offset.Zero, 240)
+        } else {
+         val desired = (Offset(size.width / 2f, size.height / 2f) - tap) * 1.5f
+         val target = Offset(
+          ReaderGesturePolicy.clamp(desired.x, size.width.toFloat(), 2.5f),
+          ReaderGesturePolicy.clamp(desired.y, size.height.toFloat(), 2.5f),
+         )
+         animateTransform(index, 2.5f, target, 240)
+        }
+        controls = false
        }
-       controls = false
       }
      )
     }
-    Box(Modifier.fillMaxSize().clipToBounds().then(taps).pointerInput(index, selectionMode) {
-     if (!selectionMode) awaitEachGesture {
-     awaitFirstDown(requireUnconsumed=false)
-     var dragging=false
-     var accumulated=Offset.Zero
-     do{
-      val event=awaitPointerEvent()
-      val fingers=event.changes.count{it.pressed}
-      val delta=event.calculatePan()
-      accumulated+=delta
-      if(fingers>=2)dragging=true
-      else if(zoom>1.01f && accumulated.getDistance()>viewConfiguration.touchSlop)dragging=true
-      if(dragging && fingers>0){
-       zoom=(zoom*event.calculateZoom()).coerceIn(1f,5f)
-       val next=pan+delta
-       val xLimit=size.width*(zoom-1f)/2
-       val yLimit=size.height*(zoom-1f)/2
-       pan=if(zoom<=1.01f)Offset.Zero else Offset(next.x.coerceIn(-xLimit,xLimit),next.y.coerceIn(-yLimit,yLimit))
-       event.changes.filter{it.pressed && it.previousPressed && it.position!=it.previousPosition}.forEach{it.consume()}
+    Box(Modifier.fillMaxSize().clipToBounds().then(taps)
+     .pointerInput(
+      index, state.currentPage, selectionMode, markMode, edgeVertical, rtlPages, total, useSpread,
+     ) {
+      if (!selectionMode && !markMode) awaitEachGesture {
+       val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+       transformJob?.cancel()
+       val tracker = VelocityTracker()
+       tracker.addPosition(down.uptimeMillis, down.position)
+       var dragging = false
+       var accumulated = Offset.Zero
+       var singlePan = false
+       var previousFingers = 1
+       edgePull = 0f
+       try {
+        do {
+         val event = awaitPointerEvent(PointerEventPass.Initial)
+         val fingers = event.changes.count { it.pressed }
+         val delta = event.calculatePan()
+         accumulated += delta
+         if (fingers >= 2) dragging = true
+         else if (zoomOwner == index && zoom > 1.01f &&
+          accumulated.getDistance() > viewConfiguration.touchSlop) dragging = true
+         if (dragging && fingers > 0) {
+          val width = size.width.toFloat()
+          val height = size.height.toFloat()
+          if (zoomOwner != index) {
+           zoomOwner = index
+           zoom = 1f
+           pan = Offset.Zero
+          }
+          if (fingers >= 2) {
+           val centroid = event.calculateCentroid(useCurrent = false)
+           val center = if (centroid == Offset.Unspecified) Offset.Zero
+           else centroid - Offset(width / 2f, height / 2f)
+           val nextZoom = (zoom * event.calculateZoom()).coerceIn(1f, 5f)
+           pan = Offset(
+            ReaderGesturePolicy.zoomAxis(pan.x, center.x, delta.x, zoom, nextZoom, width),
+            ReaderGesturePolicy.zoomAxis(pan.y, center.y, delta.y, zoom, nextZoom, height),
+           )
+           zoom = nextZoom
+           edgePull = 0f
+           singlePan = false
+           tracker.resetTracking()
+          } else if (zoom > 1.01f) {
+           val x = ReaderGesturePolicy.pan(pan.x, delta.x, width, zoom)
+           val y = ReaderGesturePolicy.pan(pan.y, delta.y, height, zoom)
+           pan = Offset(x.position, y.position)
+           if (previousFingers == 1) {
+            val excess = if (edgeVertical) y.excess else x.excess
+            val axial = if (edgeVertical) delta.y else delta.x
+            val cross = if (edgeVertical) delta.x else delta.y
+            edgePull = ReaderGesturePolicy.pull(edgePull, excess, axial, cross)
+             .coerceIn(-threshold * 1.5f, threshold * 1.5f)
+            if (ReaderGesturePolicy.targetPage(index, total, edgePull, edgeVertical, rtlPages) == null) {
+             edgePull = 0f
+            }
+            event.changes.firstOrNull { it.pressed }?.let {
+             tracker.addPosition(it.uptimeMillis, it.position)
+            }
+            singlePan = singlePan || delta != Offset.Zero
+           } else {
+            tracker.resetTracking()
+            event.changes.firstOrNull { it.pressed }?.let {
+             tracker.addPosition(it.uptimeMillis, it.position)
+            }
+           }
+          }
+          event.changes.filter { it.pressed && it.previousPressed }.forEach { it.consume() }
+         }
+         if (fingers == 0 && singlePan) {
+          event.changes.firstOrNull { it.previousPressed }?.let {
+           tracker.addPosition(it.uptimeMillis, it.position)
+          }
+         }
+         previousFingers = fingers
+        } while (event.changes.any { it.pressed })
+        if (dragging && zoomOwner == index && zoom <= 1.01f) {
+         zoom = 1f
+         pan = Offset.Zero
+         zoomOwner = -1
+        }
+        val target = ReaderGesturePolicy.targetPage(index, total, edgePull, edgeVertical, rtlPages)
+        if (target != null && abs(edgePull) >= threshold && zoomOwner == index) {
+         zoom = 1f
+         pan = Offset.Zero
+         zoomOwner = -1
+         readerScope.launch {
+          if (useContinuous) continuousList.animateScrollToItem(target)
+          else state.animateScrollToPage(target)
+          jump(target)
+         }
+        } else if (dragging && singlePan && zoomOwner == index && zoom > 1.01f && edgePull == 0f) {
+         val velocity = tracker.calculateVelocity()
+         val targetPan = Offset(
+          ReaderGesturePolicy.coast(pan.x, velocity.x, size.width.toFloat(), zoom),
+          ReaderGesturePolicy.coast(pan.y, velocity.y, size.height.toFloat(), zoom),
+         )
+         if ((targetPan - pan).getDistance() > 2f) animateTransform(index, zoom, targetPan, 320)
+        }
+       } finally {
+        edgePull = 0f
+       }
       }
-     }while(event.changes.any{it.pressed})
-    }}.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX};if(effect==3 && offset>.001f){cameraDistance=16f*density;rotationY=(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(-1f,1f)*-65f;alpha=1f-offset*.25f;shadowElevation=offset*24f;transformOrigin=androidx.compose.ui.graphics.TransformOrigin(if(state.currentPage-index+state.currentPageOffsetFraction>0)0f else 1f,.5f)} },contentAlignment=Alignment.Center) {
-     Box(Modifier.fillMaxSize().background(paperColor).graphicsLayer { scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y }) {
+     }.graphicsLayer { if(effect==1) alpha=1f-.65f*offset;if(effect==2){scaleX=1f-.15f*offset;scaleY=scaleX};if(effect==3 && offset>.001f){cameraDistance=16f*density;rotationY=(state.currentPage-index+state.currentPageOffsetFraction).coerceIn(-1f,1f)*-65f;alpha=1f-offset*.25f;shadowElevation=offset*24f;transformOrigin=androidx.compose.ui.graphics.TransformOrigin(if(state.currentPage-index+state.currentPageOffsetFraction>0)0f else 1f,.5f)} },contentAlignment=Alignment.Center) {
+     Box(Modifier.fillMaxSize().background(paperColor).graphicsLayer {
+      scaleX = pageZoom
+      scaleY = pageZoom
+      val translation = if (zoomOwner == index) pan else Offset.Zero
+      translationX = translation.x
+      translationY = translation.y
+     }) {
      if(pdf) {
-      val quality=if(zoom>1.5f && index==state.currentPage)2200 else 1200
+      val quality=if(pageZoom>1.5f)2200 else 1200
       var pageRetry by remember(index){mutableIntStateOf(0)}
       var failed by remember(index){mutableStateOf(false)}
       val bmp by produceState<Bitmap?>(null,book.path,index,quality,pageRetry){failed=false;if(quality>1200)kotlinx.coroutines.delay(220);val next=withContext(Dispatchers.IO){render(index,quality).first};if(next!=null)value=next else failed=true}
@@ -737,12 +866,33 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
       }
      }
      }
+     val edgeTarget = ReaderGesturePolicy.targetPage(index, total, edgePull, edgeVertical, rtlPages)
+     if (pageZoom > 1.01f && edgeTarget != null && abs(edgePull) > 0f) {
+      val positiveSide = edgePull < 0f
+      val alignment = if (edgeVertical) {
+       if (positiveSide) Alignment.BottomCenter else Alignment.TopCenter
+      } else {
+       if (positiveSide) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft
+      }
+      val description = if (edgeTarget > index) {
+       if (arabic) "الصفحة التالية" else "Next page"
+      } else {
+       if (arabic) "الصفحة السابقة" else "Previous page"
+      }
+      ReaderEdgeIndicator(
+       progress = abs(edgePull) / threshold,
+       positiveSide = positiveSide,
+       vertical = edgeVertical,
+       description = description,
+       modifier = Modifier.align(alignment).padding(8.dp),
+      )
+     }
     }
    }
-   val pageDrag = zoom == 1f && !markMode && !selectionMode
+   val pageDrag = zoom <= 1.01f && !markMode && !selectionMode
    when {
     useContinuous -> LazyColumn(
-     Modifier.fillMaxSize(), state = continuousList, userScrollEnabled = zoom <= 1.01f && !markMode
+     Modifier.fillMaxSize(), state = continuousList, userScrollEnabled = pageDrag
     ) { items(total) { index -> Box(Modifier.fillMaxWidth().height(maxHeight)) { body(index) } } }
     useSpread -> HorizontalPager(
      state, Modifier.fillMaxSize(),

@@ -103,7 +103,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.MutableStateFlow
 
-internal data class BookEntry(val path: String, val name: String, val size: Long, val modified: Long)
+internal data class BookEntry(
+    val path: String,
+    val name: String,
+    val size: Long,
+    val modified: Long,
+    val addedAt: Long = modified,
+)
 
 open class MainActivity : ComponentActivity() {
  internal val repositories by lazy { AqlamRepositories(this) }

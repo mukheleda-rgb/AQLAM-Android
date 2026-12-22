@@ -80,6 +80,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -129,6 +130,7 @@ internal fun MainActivity.AqlamApp(
    val settingsQuery by settingsModel.query.collectAsState()
    var readingPreferencesOpen by rememberSaveable { mutableStateOf(false) }
    val pager = rememberPagerState { 5 }
+   val tabStateHolder = rememberSaveableStateHolder()
    var headerCollapse by rememberSaveable { mutableFloatStateOf(0f) }
    val scope = rememberCoroutineScope()
    val books by libraryModel.books.collectAsState()
@@ -223,12 +225,16 @@ internal fun MainActivity.AqlamApp(
         android.util.Log.w("AQLAM", "Could not reconcile moved library books", e)
         emptyMap()
        }
+       var datedEntries = entries
        try {
         val pending = libraryIndex.refresh(
          entries.map { IndexedBook(it.path, it.name, it.size, it.modified) },
          pruneMissing = access,
-         scannedLibraryRoot = library.canonicalPath
+         scannedLibraryRoot = library.canonicalPath,
+         relinkedPaths = links,
         )
+        val addedTimes = libraryIndex.snapshot().associate { it.path to it.addedAt }
+        datedEntries = entries.map { it.copy(addedAt = addedTimes[it.path] ?: it.modified) }
         if (pending) LibraryIndex.enqueue(applicationContext)
        } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
@@ -236,7 +242,7 @@ internal fun MainActivity.AqlamApp(
         android.util.Log.w("AQLAM", "Could not refresh the local search index", e)
         localErrors.record(AqlamErrorEvent.LIBRARY_INDEX, e)
        }
-       Triple(entries, links, linked)
+       Triple(datedEntries, links, linked)
       }
       if (generation == scanGeneration) {
        libraryModel.setBooks(found.first)
@@ -335,7 +341,7 @@ internal fun MainActivity.AqlamApp(
       val privateRoot = library.canonicalPath + File.separator
       val access = hasFileAccess()
       libraryIndex.snapshot().filter { access || it.path.startsWith(privateRoot) }
-       .map { BookEntry(it.path, it.title, it.size, it.modified) }
+       .map { BookEntry(it.path, it.title, it.size, it.modified, it.addedAt) }
      }
     } catch (e: kotlinx.coroutines.CancellationException) {
      throw e
@@ -698,7 +704,7 @@ internal fun MainActivity.AqlamApp(
    var shelfName by remember { mutableStateOf("") }
    var info by remember { mutableStateOf<BookEntry?>(null) }
    var removeShelf by remember { mutableStateOf<Shelf?>(null) }
-   var homeOrder by remember{mutableStateOf(loadPaths(prefs.getString("homeOrder","[]")?:"[]").let{it+listOf("stats","current","recent","favorites","shelf").filterNot{n->n in it}})}
+   var homeOrder by remember{mutableStateOf(loadPaths(prefs.getString("homeOrder","[]")?:"[]").let{it+listOf("stats","current","recent","favorites","shelf","added").filterNot{n->n in it}})}
    var hiddenHome by remember{mutableStateOf(prefs.getStringSet("hiddenHome",emptySet())?.toSet()?:emptySet())}
    var homeSettings by remember{mutableStateOf(false)}
    var fontChoice by remember{mutableIntStateOf(aqlamFontChoice(prefs.all["fontChoice"] as? Int))}
@@ -896,7 +902,8 @@ internal fun MainActivity.AqlamApp(
        ReaderScreen(opened, arabic) { closeReader() }
       }
      }
-    } else Scaffold { padding ->
+    } else tabStateHolder.SaveableStateProvider("library-tabs") {
+     Scaffold { padding ->
      BoxWithConstraints(Modifier.fillMaxSize()) {
       val backgroundMode = aqlamBackgroundMode(panoramic, unified)
       val density = LocalDensity.current
@@ -1379,6 +1386,7 @@ internal fun MainActivity.AqlamApp(
      }
     }
      }
+     } // Preserve scrollable state while the reader owns the screen.
     if (confirmDeviceScan) AlertDialog(
      onDismissRequest = { confirmDeviceScan = false },
      title = { Text(labels.getString(R.string.library_scan_device)) },

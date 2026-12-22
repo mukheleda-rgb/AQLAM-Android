@@ -70,6 +70,7 @@ internal object ReaderExtras{
 @Composable internal fun HomeOrderDialog(arabic:Boolean,initial:List<String>,hidden: Set<String>,save:(List<String>,Set<String>)->Unit,close:()->Unit){
  var order by remember{mutableStateOf(initial)}
  var off by remember{mutableStateOf(hidden)}
- val names=mapOf("stats" to if(arabic)"الإحصائيات" else "Stats","current" to if(arabic)"متابعة القراءة" else "Continue","recent" to if(arabic)"الأخيرة" else "Recent","favorites" to if(arabic)"المفضلة" else "Favorites","shelf" to if(arabic)"الرف المفضل" else "Pinned shelf")
+ val names=mapOf("stats" to if(arabic)"الإحصائيات" else "Stats","current" to if(arabic)"متابعة القراءة" else "Continue","recent" to if(arabic)"الأخيرة" else "Recent","favorites" to if(arabic)"المفضلة" else "Favorites","shelf" to if(arabic)"الرف المفضل" else "Pinned shelf",
+  "added" to if(arabic)"آخر الكتب المضافة" else "Recently added")
  AlertDialog(onDismissRequest=close,title={Text(if(arabic)"أقسام الرئيسية" else "Home sections")},text={LazyColumn{items(order){id->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(id !in off,{off=if(it)off-id else off+id});Text(names[id]?:id,Modifier.weight(1f));TextButton(onClick={val i=order.indexOf(id);if(i>0)order=order.toMutableList().apply{add(i-1,removeAt(i))}}){Text("↑")};TextButton(onClick={val i=order.indexOf(id);if(i<order.lastIndex)order=order.toMutableList().apply{add(i+1,removeAt(i))}}){Text("↓")}}}}},confirmButton={TextButton(onClick={save(order,off);close()}){Text(if(arabic)"حفظ" else "Save")}})
 }

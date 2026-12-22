@@ -37,6 +37,7 @@ internal fun MainActivity.HomeScreen(
     val byPath = remember(books) { books.associateBy(BookEntry::path) }
     val current = recent.firstNotNullOfOrNull { byPath[it] }
     val pinned = shelves.firstOrNull { it.id == favoriteShelf }
+    val recentlyAdded = remember(books) { RecentBooksPolicy.latest(books) }
     sections.filterNot { it in hiddenSections }.forEach { section ->
         key(section) {
             when (section) {
@@ -55,6 +56,10 @@ internal fun MainActivity.HomeScreen(
                 }
                 "recent" -> HomeBookRow(labels.getString(R.string.local_ui_recently_read),
                     recent.mapNotNull { byPath[it] }, arabic, opacity, onOpen, onOptions)
+                "added" -> HomeBookRow(
+                    if (arabic) "آخر الكتب المضافة" else "Recently added",
+                    recentlyAdded, arabic, opacity, onOpen, onOptions,
+                )
                 "favorites" -> HomeBookRow(labels.getString(R.string.local_ui_favorites),
                     books.filter { it.path in favorites }, arabic, opacity, onOpen, onOptions)
                 "shelf" -> {
