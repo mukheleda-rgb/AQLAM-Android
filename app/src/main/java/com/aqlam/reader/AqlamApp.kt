@@ -122,6 +122,7 @@ internal fun MainActivity.AqlamApp(
    val tabIds = listOf(R.string.tab_home, R.string.tab_library, R.string.tab_shelves,
     R.string.tab_discover, R.string.tab_settings)
    val tabs = tabIds.map { labels.getString(it) }
+   var tabsAtBottom by remember { mutableStateOf((prefs.all["tabsAtBottom"] as? Boolean) ?: true) }
    val settingsQuery by settingsModel.query.collectAsState()
    var readingPreferencesOpen by rememberSaveable { mutableStateOf(false) }
    val pager = rememberPagerState { 5 }
@@ -934,27 +935,15 @@ internal fun MainActivity.AqlamApp(
         contentColor = MaterialTheme.colorScheme.onSurface
        ) { tabs.forEachIndexed { i, title -> NavigationRailItem(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title)}) } } }
      Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment=Alignment.CenterHorizontally) {
-      Box(
-       Modifier.widthIn(min = if (short) 152.dp else 180.dp).heightIn(min = 48.dp),
-       contentAlignment = Alignment.Center,
-      ) {
-       val colors = MaterialTheme.colorScheme
-       AqlamTitleBackdrop(colors.primary, colors.secondary, motionAllowed, Modifier.matchParentSize())
-       Text(
-        "AQLAM",
-        fontSize = if (short) 28.sp else if (wide) 56.sp else 42.sp,
-        fontWeight = FontWeight.Bold,
-        color = colors.primary,
-       )
-      }
-      Text("by MOKHALAD", fontSize=12.sp)
-      if(!wide) TabRow(
-       selectedTabIndex = pager.currentPage,
-       containerColor = if (fixedChrome) Color.Transparent else TabRowDefaults.primaryContainerColor,
-       contentColor = TabRowDefaults.primaryContentColor,
-      ) {
-       tabs.forEachIndexed { i, title -> Tab(selected=pager.currentPage==i,onClick={scope.launch { pager.animateScrollToPage(i) }},icon={TabGlyph(i,title)}) }
-      }
+      AqlamBrandTitle(
+       accent = MaterialTheme.colorScheme.primary,
+       secondary = MaterialTheme.colorScheme.secondary,
+       animate = motionAllowed,
+       compact = short,
+      )
+      if (!wide && !tabsAtBottom) AqlamTabBar(
+       tabs, pager.currentPage, fixedChrome, arabic, false
+      ) { index -> scope.launch { pager.animateScrollToPage(index) } }
       val viewportWidth = with(density) { screenWidth.roundToPx() }.coerceAtLeast(1)
       val viewportHeight = with(density) { screenHeight.roundToPx() }.coerceAtLeast(1)
       val panoramaFile = if (bundledBackground == null && backgroundMode == AqlamBackgroundMode.PANORAMA) {
@@ -995,7 +984,7 @@ internal fun MainActivity.AqlamApp(
          DiscoverScreen(
           download = { modifier -> DownloadPanel(downloads, arabic, modifier) },
           scan = { modifier -> ScanPaper(arabic, library, modifier) { discoverModel.onBooksImported() } },
-          online = { OnlineBooks(arabic, opacity, downloads) },
+          online = { OnlineBooks(arabic, opacity, downloads, prefs) },
          )
         } else if (page == 4) {
          SettingsScreen(settingsQuery, settingsModel::setQuery, arabic) { visibleSettings ->
@@ -1102,7 +1091,19 @@ internal fun MainActivity.AqlamApp(
           SettingsSection(labels.getString(R.string.settings_home_motion)){
           OutlinedButton(onClick={homeSettings=true}){Text(labels.getString(R.string.local_ui_arrange_home_sections))}
          if(homeSettings)HomeOrderDialog(arabic,homeOrder,hiddenHome,{order,hidden->homeOrder=order;hiddenHome=hidden;prefs.edit().putString("homeOrder",JSONArray(order).toString()).putStringSet("hiddenHome",hidden).apply()},{homeSettings=false})
-          Text(labels.getString(R.string.local_ui_tab_transition))
+          Text(if (arabic) "موضع شريط التبويبات" else "Tab bar position",
+          style = MaterialTheme.typography.titleSmall)
+         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FilterChip(selected = !tabsAtBottom, onClick = {
+           tabsAtBottom = false
+           prefs.edit().putBoolean("tabsAtBottom", false).apply()
+          }, label = { Text(if (arabic) "أعلى الشاشة" else "Top") })
+          FilterChip(selected = tabsAtBottom, onClick = {
+           tabsAtBottom = true
+           prefs.edit().putBoolean("tabsAtBottom", true).apply()
+          }, label = { Text(if (arabic) "أسفل الشاشة" else "Bottom") })
+         }
+         Text(labels.getString(R.string.local_ui_tab_transition))
          Row(Modifier.horizontalScroll(rememberScrollState())){(if(arabic)listOf("عادي","تلاشي","تكبير","انزلاق")else listOf("Normal","Fade","Scale","Slide")).forEachIndexed{i,n->FilterChip(tabEffect==i,{tabEffect=i;prefs.edit().putInt("tabEffect",i).apply()},{Text(n)})}}
          }
          if (SettingsSectionKey.READER in visibleSettings) {
@@ -1350,6 +1351,9 @@ internal fun MainActivity.AqlamApp(
         }
        }
        }
+      if (!wide && tabsAtBottom) AqlamTabBar(
+       tabs, pager.currentPage, fixedChrome, arabic, true
+      ) { index -> scope.launch { pager.animateScrollToPage(index) } }
       }
      }
       }

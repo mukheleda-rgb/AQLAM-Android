@@ -18,14 +18,14 @@ internal object BackupPreferenceSchema {
     )
     private val settingsFlags = setOf(
         "arabic", "dark", "grid", "effects", "panoramic", "unified", "descending",
-        "autoShelves", "bookFormatDefaults31", "reduceMotion"
+        "autoShelves", "bookFormatDefaults31", "reduceMotion", "tabsAtBottom"
     )
-    private val settingsInts = setOf("sort", "autoMode", "theme", "tabEffect", "titleStyle", "fontChoice")
+    private val settingsInts = setOf("sort", "autoMode", "theme", "tabEffect", "titleStyle", "fontChoice", "discoverDailyRevision", "discoverFeaturedRevision")
     private val settingsFloats = setOf(
         "bgBlur", "bgDim", "opacity", "cardCorners", "coverSize", "cropHeight", "cropY"
     )
     private val settingsStrings = setOf("activeFontFile", "activeFontLabel", "favoriteShelf")
-    private val settingsSets = setOf("favorites", "formats", "hiddenHome")
+    private val settingsSets = setOf("favorites", "formats", "hiddenHome", "discoverDailyCategories")
 
     internal fun document(text: String): JSONObject =
         json(text) as? JSONObject ?: error("Expected JSON object")
