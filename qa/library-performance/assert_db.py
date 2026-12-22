@@ -37,6 +37,10 @@ def inspect(path):
             return False
         if VERSION == 1:
             return True
+        if VERSION >= 3:
+            added = db.execute("SELECT addedAt FROM books WHERE path = ?", (row[0],)).fetchone()
+            if not added or added[0] <= 0:
+                return False
         # The worker must have indexed the actual Arabic file bytes on Android.
         hit = db.execute(
             "SELECT books.indexedVersion FROM book_terms JOIN books ON book_terms.rowid = books.rowid "
@@ -52,7 +56,7 @@ while time.monotonic() < deadline:
     with tempfile.TemporaryDirectory() as directory:
         try:
             if inspect(read_snapshot(pathlib.Path(directory))):
-                print(f"Room v{VERSION} fixture present" + ("; Android Arabic FTS match passed." if VERSION == 2 else "."))
+                print(f"Room v{VERSION} fixture present" + ("; Android Arabic FTS match passed." if VERSION >= 2 else "."))
                 break
         except (sqlite3.Error, subprocess.SubprocessError) as error:
             last_error = str(error)

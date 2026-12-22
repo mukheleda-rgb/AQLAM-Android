@@ -13,6 +13,7 @@ internal object LibraryMetadata {
     private val settingBookKeys = listOf("title:", "author:", "bookStyle:", "readerStyle:", "styleOverride:")
     private val readerBookKeys = listOf(
         "total:", "epubChapter:", "epubSyncChapter:", "epubSyncFraction:", "textOffset:",
+        "richLayout:", "richScroll:",
         "marks:", "textPageMarks:", "highlights:", "highlight:", "passages:",
         "textNotesMigrated:", "textMarksMigrated:", "bookStyle:", "readerStyle:", "styleOverride:",
     )

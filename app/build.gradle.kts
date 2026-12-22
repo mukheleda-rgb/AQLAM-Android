@@ -24,8 +24,8 @@ android {
         applicationId = "com.aqlam.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 55
-        versionName = "1.0.0-rc21"
+        versionCode = 56
+        versionName = "1.0.0-rc22"
     }
     buildFeatures { compose = true }
     packaging {

@@ -180,8 +180,20 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
  var toolSize by remember{mutableFloatStateOf(prefs.getFloat("toolSize",10f))}
  var continuous by remember{mutableStateOf(prefs.getBoolean("continuous",false))}
  var selectionMode by remember{mutableStateOf(false)}
- var richEpub by remember{mutableStateOf(false)}
- val epub=book.name.endsWith(".epub",true)
+ val epub = formatOf(book) == "epub"
+ val formattedSupported = FormattedBook.supports(formatOf(book))
+ val modeKey = "richLayout:" + book.path
+ val fractionKey = "richScroll:" + book.path
+ var richLayout by rememberSaveable(book.path) {
+  mutableStateOf(formattedSupported && (prefs.all[modeKey] as? Boolean ?: false))
+ }
+ val richEpub = epub && richLayout
+ var externalLayout by remember { mutableStateOf(false) }
+ fun chooseLayout(formatted: Boolean) {
+  richLayout = formatted && formattedSupported
+  prefs.edit().putBoolean(modeKey, richLayout).apply()
+ }
+ val formattedLabel = if (arabic) "العرض المنسّق والفهرس" else "Formatted layout and contents"
  var epubLocation by remember(book.path) {
   mutableStateOf(if (epub) readEpubLocation(prefs, book.path) else null)
  }
@@ -205,7 +217,7 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
    speaker?.close()
   }
  }
- LaunchedEffect(richEpub) { if (richEpub) speaker?.stop() }
+ LaunchedEffect(richLayout) { if (richLayout) speaker?.stop() }
  if (speechProblem != null) {
   val missingLanguage = speechProblem == SpeechProblem.UNAVAILABLE_LANGUAGE
   val message = when {
@@ -312,7 +324,7 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
    arabic,
    onTextMode = {
     epubJump = epubLocation?.let { epubIndex?.absoluteAt(it) }
-    richEpub = false
+    chooseLayout(false)
    },
    onInteraction = { recordInteraction() },
    startLocation = epubLocation ?: fallback,
@@ -320,6 +332,32 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
    close = close
   )
  }
+ if (richLayout && !epub) {
+  FormattedDocumentDialog(
+   file = File(book.path),
+   arabic = arabic,
+   initialFraction = (prefs.all[fractionKey] as? Float ?: 0f).coerceIn(0f, 1f),
+   onPosition = { fraction -> prefs.edit().putFloat(fractionKey, fraction).apply() },
+   onTextMode = { chooseLayout(false) },
+   onInteraction = { recordInteraction() },
+   external = { ExternalBookButton(book, arabic) },
+   close = close,
+  )
+ }
+ if (externalLayout) AlertDialog(
+  onDismissRequest = { externalLayout = false },
+  title = { Text(if (arabic) "العرض الأصلي" else "Original layout") },
+  text = {
+   Column {
+    Text(if (arabic) "التنسيق الأصلي لهذه الصيغة يحتاج إلى قارئ متوافق."
+    else "The original layout for this format requires a compatible viewer.")
+    ExternalBookButton(book, arabic)
+   }
+  },
+  confirmButton = {
+   TextButton(onClick = { externalLayout = false }) { Text(if (arabic) "إغلاق" else "Close") }
+  },
+ )
  BoxWithConstraints(Modifier.fillMaxSize().background(paperColor).pointerInput(book.path) {
   awaitPointerEventScope {
    while (true) {
@@ -370,7 +408,9 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
      TextButton(onClick = { retry++ }) { Text(readerLabels.getString(R.string.local_reader_retry)) }
      TextButton(onClick = close) { Text(readerLabels.getString(R.string.local_reader_back)) }
     }
-    if (epub) TextButton(onClick = { richEpub = true }) { Text("EPUB") }
+    if (formattedSupported) TextButton(onClick = { chooseLayout(true) }) {
+     Text(if (epub) readerLabels.getString(R.string.reader_epub_contents) else formattedLabel)
+    }
    }
   }
   else if (!pdf && pagination == null) {
@@ -435,7 +475,7 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
    var lastSettled by remember(state) { mutableIntStateOf(-1) }
    LaunchedEffect(state.settledPage, total) {
     val settled = state.settledPage.coerceIn(0, total - 1)
-    if (richEpub || epubJump != null) return@LaunchedEffect
+    if (richLayout || epubJump != null) return@LaunchedEffect
     val saved = textAnchor ?: initialOffset
     val offset = layout?.let {
      if (it.pageAt(saved) == settled) saved else it.starts[settled]
@@ -941,9 +981,16 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
        vertical = !vertical
        prefs.edit().putBoolean("vertical", vertical).apply()
       }))
-      if (epub) add(ReaderToolbarAction(readerLabels.getString(R.string.reader_epub_contents), onClick = {
-       richEpub = true
-      }))
+      if (formattedSupported) add(ReaderToolbarAction(
+       if (epub) readerLabels.getString(R.string.reader_epub_contents) else formattedLabel,
+       onClick = { chooseLayout(true) },
+      ))
+      if (formatOf(book) in setOf("doc", "docx", "rtf", "azw3", "mobi", "azw")) {
+       add(ReaderToolbarAction(
+        if (arabic) "العرض الأصلي بتطبيق خارجي" else "Original layout in another app",
+        onClick = { externalLayout = true },
+       ))
+      }
      }
      val effectNames = listOf(R.string.reader_effect_none, R.string.reader_effect_fade, R.string.reader_effect_scale,
       R.string.reader_effect_3d, R.string.reader_effect_fold)

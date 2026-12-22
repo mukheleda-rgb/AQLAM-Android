@@ -120,7 +120,7 @@ internal object EpubPackage{
 }
 
 /** Native WebView scroll state; no script bridge or JavaScript is used for positioning. */
-private class EpubPositionWebView(context: Context, private val report: (EpubLocation) -> Unit) : WebView(context) {
+internal class EpubPositionWebView(context: Context, private val report: (EpubLocation) -> Unit) : WebView(context) {
  private var chapter = -1
  private var requestedUrl = ""
  private var pending: Float? = null

@@ -45,4 +45,4 @@ adb shell am force-stop "$pkg"
 adb install -r "$tmp/new.apk"
 adb shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow
 adb shell am start -W -n "$pkg/.MainActivity"
-python3 "$dir/assert_db.py" 2
+python3 "$dir/assert_db.py" 3

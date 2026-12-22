@@ -142,7 +142,9 @@ internal object BackupPreferenceSchema {
         when {
             key in readerFlags -> value.also { require(it is Boolean) }
             key.startsWith("epubSyncChapter:") -> value.also { require(it is Int && it >= 0) }
-            key.startsWith("epubSyncFraction:") -> float(value).also { require(it in 0f..1f) }
+            key.startsWith("epubSyncFraction:") || key.startsWith("richScroll:") ->
+                float(value).also { require(it in 0f..1f) }
+            key.startsWith("richLayout:") -> value.also { require(it is Boolean) }
             key in readerFloats -> float(value).also { validateReaderFloat(key, it) }
             key in readerOptions -> value.also { require(it is Int && it in readerOptions.getValue(key)) }
             key.startsWith("textOffset:") -> value.also { require(it is Int && it >= 0) }
