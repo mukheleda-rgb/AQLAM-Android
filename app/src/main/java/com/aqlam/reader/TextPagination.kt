@@ -19,16 +19,17 @@ internal class TextPagination(val starts: List<Int>, val length: Int) {
 
     fun end(page: Int): Int = starts.getOrElse(page + 1) { length }
 
-    fun matchingPages(text: String, query: String, maxPages: Int = 500): List<Int> {
+    fun matchingPages(
+        text: String,
+        query: String,
+        maxPages: Int = 500,
+        checkActive: () -> Unit = {}
+    ): List<Int> {
         if (query.isBlank() || maxPages <= 0) return emptyList()
         val pages = linkedSetOf<Int>()
-        var from = 0
-        while (pages.size < maxPages) {
-            val hit = text.indexOf(query, from, ignoreCase = true)
-            if (hit < 0) break
-            val page = pageAt(hit)
-            pages.add(page)
-            from = end(page)
+        for (offset in ReaderSearch.offsets(text, query, checkActive)) {
+            pages.add(pageAt(offset))
+            if (pages.size >= maxPages) break
         }
         return pages.toList()
     }

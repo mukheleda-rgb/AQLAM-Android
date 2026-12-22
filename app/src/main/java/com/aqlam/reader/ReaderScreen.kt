@@ -563,18 +563,35 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
      }) { Text("${target + 1} • $value") }
     }
    }},confirmButton={TextButton(onClick={annotationOpen=false}){Text(readerLabels.getString(R.string.local_reader_close))}})
-   val pdfMatches by produceState<List<Int>?>(null,query,searchOpen,book.path){value=null;if(pdf&&!comic&&searchOpen&&query.isNotBlank()&&Build.VERSION.SDK_INT>=35){kotlinx.coroutines.delay(350);value=withContext(Dispatchers.IO){ReaderExtras.pdfMatches(book.path,query)}}else value=emptyList()}
+   val searchResults by produceState<Pair<String, List<Int>>?>(
+    null, query, searchOpen, book.path, layout, text
+   ) {
+    value = null
+    if (!searchOpen || query.isBlank()) return@produceState
+    val term = query
+    kotlinx.coroutines.delay(350)
+    val matches = withContext(Dispatchers.Default) {
+     if (pdf) {
+      if (!comic && Build.VERSION.SDK_INT >= 35) {
+       withContext(Dispatchers.IO) { ReaderExtras.pdfMatches(book.path, term) }
+      } else emptyList()
+     } else {
+      val searchContext = coroutineContext
+      layout?.matchingPages(text, term, checkActive = { searchContext.ensureActive() }).orEmpty()
+     }
+    }
+    value = term to matches
+   }
 
    if(searchOpen)AlertDialog(onDismissRequest={searchOpen=false},title={Text(readerLabels.getString(R.string.local_reader_search_book))},text={Column{
     OutlinedTextField(query,{query=it},singleLine=true,label={Text(readerLabels.getString(R.string.local_reader_search_term))})
-    val matches = if (pdf) pdfMatches.orEmpty() else remember(query, layout, text) {
-     layout?.matchingPages(text, query).orEmpty()
-    }
+    val readyResults = searchResults?.takeIf { it.first == query }
+    val matches = readyResults?.second.orEmpty()
     if (pdf && Build.VERSION.SDK_INT < 35) {
      Text(readerLabels.getString(R.string.local_reader_pdf_search_requires_android_15))
-    }
-    if (pdf && pdfMatches == null && query.isNotBlank()) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (query.isNotBlank() && matches.isEmpty() && (!pdf || pdfMatches != null)) {
+    } else if (query.isNotBlank() && readyResults == null) {
+     LinearProgressIndicator(Modifier.fillMaxWidth())
+    } else if (query.isNotBlank() && matches.isEmpty()) {
      Text(readerLabels.getString(R.string.local_reader_no_matches))
     }
     LazyColumn(Modifier.heightIn(max = 280.dp)) {
@@ -582,7 +599,7 @@ private fun readerProblem(problem: PalmBook.Problem?, arabic: Boolean): String =
       TextButton(onClick = {
        searchOpen = false
        readerScope.launch { jump(index) }
-      }) { Text("${index + 1}: " + if (pdf) "" else chunks[index].take(100)) }
+      }) { Text("${index + 1}: " + if (pdf) "" else chunks.getOrNull(index).orEmpty().take(100)) }
      }
     }
    }},confirmButton={TextButton(onClick={searchOpen=false}){Text(readerLabels.getString(R.string.local_reader_close))}})

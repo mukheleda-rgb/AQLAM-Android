@@ -30,12 +30,27 @@ internal object ReaderExtras{
   val entries=zip.entries().asSequence().filter{!it.isDirectory&&it.name.substringAfterLast('.').lowercase() in setOf("jpg","jpeg","png","webp")&&it.size in 1..30_000_000}.sortedBy{it.name.lowercase()}.take(3000).toList()
   if(entries.isEmpty())null to 0 else if(width<=32)null to entries.size else{val e=entries[index.coerceIn(0,entries.lastIndex)];val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};zip.getInputStream(e).use{BitmapFactory.decodeStream(it,null,bounds)};var sample=1;while(maxOf(bounds.outWidth,bounds.outHeight)/sample>maxOf(width,1500)*2)sample*=2;zip.getInputStream(e).use{BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inSampleSize=sample})} to entries.size}
  }}catch(e:Exception){null to 0}
- suspend fun pdfMatches(path:String,query:String,firstOnly:Boolean=false):List<Int>{
-  if(Build.VERSION.SDK_INT<35||query.isBlank())return emptyList()
-  val hits=mutableListOf<Int>()
-  try{ParcelFileDescriptor.open(File(path),ParcelFileDescriptor.MODE_READ_ONLY).use{fd->PdfRenderer(fd).use{pdf->
-   for(i in 0 until pdf.pageCount){coroutineContext.ensureActive();pdf.openPage(i).use{p->if(p.textContents.joinToString(" "){it.text}.contains(query,true))hits.add(i)};if(firstOnly&&hits.isNotEmpty())break}
-  }}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){}
+ suspend fun pdfMatches(path: String, query: String, firstOnly: Boolean = false): List<Int> {
+  if (Build.VERSION.SDK_INT < 35 || query.isBlank()) return emptyList()
+  val hits = mutableListOf<Int>()
+  try {
+   ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+    PdfRenderer(fd).use { pdf ->
+     for (index in 0 until pdf.pageCount) {
+      coroutineContext.ensureActive()
+      pdf.openPage(index).use { page ->
+       val text = page.textContents.joinToString(" ") { it.text }
+       if (ReaderSearch.contains(text, query)) hits.add(index)
+      }
+      if (firstOnly && hits.isNotEmpty()) break
+     }
+    }
+   }
+  } catch (error: kotlinx.coroutines.CancellationException) {
+   throw error
+  } catch (error: Exception) {
+   android.util.Log.w("AQLAM", "Could not search PDF", error)
+  }
   return hits
  }
  fun highlights(p:SharedPreferences,path:String):Map<String,Int>{val map=linkedMapOf<String,Int>();try{val o=JSONObject(p.getString("highlights:"+path,"{}")?:"{}");o.keys().forEach{map[it]=o.optInt(it).coerceIn(0,3)}}catch(e:Exception){};p.getString("highlight:"+path,"")?.takeIf{it.isNotBlank()}?.let{if(map.isEmpty())map[it]=p.getInt("markColor",0).coerceIn(0,3)};return map}
