@@ -7,6 +7,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -19,35 +22,70 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.sin
 
-/** Same full-width waves and moving particles as the MMplayer brand header. */
+/** Full-width MMplayer waves and particles, with a scroll-driven collapsing brand. */
 @Composable
-internal fun AqlamBrandTitle(accent: Color, secondary: Color, animate: Boolean, compact: Boolean) {
-    val glow = if (animate) {
+internal fun AqlamBrandTitle(
+    accent: Color,
+    secondary: Color,
+    animate: Boolean,
+    expandedHeight: Dp,
+    collapseFraction: Float,
+) {
+    val frame = HeaderCollapse.frame(collapseFraction, expandedHeight.value)
+    if (frame.height <= 0f) return
+
+    val effectsVisible = frame.effectsAlpha > 0f
+    val glow = if (animate && effectsVisible) {
         val transition = rememberInfiniteTransition(label = "brandGlow")
-        transition.animateFloat(.35f, 1f,
+        transition.animateFloat(
+            .35f, 1f,
             infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Reverse),
-            label = "brandGlowAlpha").value
+            label = "brandGlowAlpha",
+        ).value
     } else .66f
-    Box(Modifier.fillMaxWidth().height(if (compact) 88.dp else 184.dp),
-        contentAlignment = Alignment.Center) {
-        AqlamTitleBackdrop(accent, secondary, animate, Modifier.matchParentSize(), glow)
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Text("AQLAM",
+    Box(
+        Modifier.fillMaxWidth().height(frame.height.dp).clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (effectsVisible) {
+            AqlamTitleBackdrop(
+                accent, secondary, animate,
+                Modifier.matchParentSize(), glow * frame.effectsAlpha,
+            )
+        }
+        Column(
+            modifier = Modifier.graphicsLayer { alpha = frame.titleAlpha },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                "AQLAM",
                 style = TextStyle(
                     brush = Brush.linearGradient(listOf(accent, secondary, accent)),
-                    shadow = Shadow(color = accent.copy(alpha = glow * .85f), blurRadius = 22f),
-                    fontSize = if (compact) 32.sp else 56.sp,
+                    shadow = if (effectsVisible) Shadow(
+                        color = accent.copy(alpha = glow * .85f * frame.effectsAlpha),
+                        blurRadius = 22f,
+                    ) else null,
+                    fontSize = frame.titleSize.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = .25.sp,
-                ))
-            Text("by MOKHALAD",
-                style = TextStyle(
-                    brush = Brush.linearGradient(listOf(secondary, accent)),
-                    shadow = Shadow(color = secondary.copy(alpha = glow * .55f), blurRadius = 10f),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = 1.7.sp,
-                ))
+                ),
+                maxLines = 1,
+                softWrap = false,
+            )
+            if (frame.effectsAlpha > 0f) {
+                Text(
+                    "by MOKHALAD",
+                    modifier = Modifier.graphicsLayer { alpha = frame.effectsAlpha },
+                    style = TextStyle(
+                        brush = Brush.linearGradient(listOf(secondary, accent)),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Light,
+                        letterSpacing = 1.7.sp,
+                    ),
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

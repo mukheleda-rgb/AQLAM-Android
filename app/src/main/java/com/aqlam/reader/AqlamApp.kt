@@ -8,6 +8,9 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -126,6 +129,7 @@ internal fun MainActivity.AqlamApp(
    val settingsQuery by settingsModel.query.collectAsState()
    var readingPreferencesOpen by rememberSaveable { mutableStateOf(false) }
    val pager = rememberPagerState { 5 }
+   var headerCollapse by rememberSaveable { mutableFloatStateOf(0f) }
    val scope = rememberCoroutineScope()
    val books by libraryModel.books.collectAsState()
    var busy by remember { mutableStateOf(false) }
@@ -924,11 +928,22 @@ internal fun MainActivity.AqlamApp(
        )
        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = dim)))
       }
-      BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+      BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
       val screenWidth = maxWidth
       val screenHeight = maxHeight
       val wide = maxWidth >= 840.dp
-      val short = maxHeight < 480.dp
+      val headerHeight = HeaderCollapse.expandedHeight(screenHeight.value)
+      val headerScroll = remember(density, headerHeight) {
+       object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+         if (source != NestedScrollSource.UserInput) return Offset.Zero
+         val heightPx = with(density) { headerHeight.dp.toPx() }
+         val change = HeaderCollapse.scroll(headerCollapse, available.x, available.y, heightPx)
+         headerCollapse = change.fraction
+         return Offset(0f, change.consumed)
+        }
+       }
+      }
       Row(Modifier.fillMaxSize()) {
        if(wide) { NavigationRail(
         containerColor = if (fixedChrome) Color.Transparent else NavigationRailDefaults.ContainerColor,
@@ -939,7 +954,8 @@ internal fun MainActivity.AqlamApp(
        accent = MaterialTheme.colorScheme.primary,
        secondary = MaterialTheme.colorScheme.secondary,
        animate = motionAllowed,
-       compact = short,
+       expandedHeight = headerHeight.dp,
+       collapseFraction = headerCollapse,
       )
       if (!wide && !tabsAtBottom) AqlamTabBar(
        tabs, pager.currentPage, fixedChrome, arabic, false
@@ -952,7 +968,10 @@ internal fun MainActivity.AqlamApp(
       val panoramaBackground by rememberSampledAqlamBackground(
        panoramaFile, viewportWidth * tabs.size, viewportHeight, bgRevision
       )
-      HorizontalPager(state=pager,modifier=Modifier.weight(1f)) { page ->
+      HorizontalPager(
+       state = pager,
+       modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().nestedScroll(headerScroll),
+      ) { page ->
        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment=Alignment.TopCenter) {
        val perTabFile = if (bundledBackground == null && backgroundMode == AqlamBackgroundMode.PER_TAB) {
         File(filesDir, "bg" + backgroundSlot(page))
@@ -964,7 +983,7 @@ internal fun MainActivity.AqlamApp(
        val bg = fixedBackground ?: pageBackground
        pageBackground?.let{bitmap->
         if(backgroundMode == AqlamBackgroundMode.PANORAMA){
-         val aspect=(maxWidth.value/maxHeight.value.coerceAtLeast(1f))*tabs.size
+         val aspect=(maxWidth.value/screenHeight.value.coerceAtLeast(1f))*tabs.size
          val slice=remember(bitmap,page,arabic,cropY,cropHeight,aspect){
           val h0=(bitmap.height*cropHeight).toInt().coerceIn(1,bitmap.height)
           val w0=minOf(bitmap.width,(h0*aspect).toInt().coerceAtLeast(1))
@@ -1351,10 +1370,10 @@ internal fun MainActivity.AqlamApp(
         }
        }
        }
+      } // End pager; the navigation bar must be outside its pages.
       if (!wide && tabsAtBottom) AqlamTabBar(
        tabs, pager.currentPage, fixedChrome, arabic, true
       ) { index -> scope.launch { pager.animateScrollToPage(index) } }
-      }
      }
       }
      }

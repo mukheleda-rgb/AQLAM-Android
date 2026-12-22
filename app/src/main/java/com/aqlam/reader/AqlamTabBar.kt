@@ -33,7 +33,11 @@ internal fun MainActivity.AqlamTabBar(
             }
         }
     } else {
-        TabRow(selectedTabIndex = selected, containerColor = background) {
+        TabRow(
+            selectedTabIndex = selected,
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = background,
+        ) {
             tabs.forEachIndexed { index, label ->
                 Tab(selected = selected == index, onClick = { onSelect(index) },
                     icon = { TabGlyph(index, label) },
