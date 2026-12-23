@@ -106,7 +106,9 @@ jobs:
           PY
             bytes=$(stat -c %s "$apk")
             test "$bytes" -lt "$dbg_bytes"
-            cp "$apk" "apk-output/AQLAM-1.0.0-rc16-$abi-$variant.apk"
+            version=$("$tools/aapt" dump badging "$apk" | sed -n "s/^package:.*versionName='\([^']*\)'.*$/\1/p" | head -1)
+            [[ "$version" =~ ^[A-Za-z0-9._-]+$ ]]
+            cp "$apk" "apk-output/AQLAM-$version-$abi-$variant.apk"
             printf '%s %s: %s bytes, signer SHA-256 %s\n' "$abi" "$variant" "$bytes" "$digest" \
               | tee -a "$GITHUB_STEP_SUMMARY"
           done

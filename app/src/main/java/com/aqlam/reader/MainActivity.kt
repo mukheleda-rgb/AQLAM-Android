@@ -287,11 +287,22 @@ open class MainActivity : ComponentActivity() {
  internal fun pdfPage(path:String,index:Int,width:Int):Pair<Bitmap?,Int> = try {
   ParcelFileDescriptor.open(File(path),ParcelFileDescriptor.MODE_READ_ONLY).use { fd -> PdfRenderer(fd).use { pdf ->
    if(pdf.pageCount==0) null to 0 else if(width<=32) null to pdf.pageCount else pdf.openPage(index.coerceIn(0,pdf.pageCount-1)).use { page ->
-    val ratio=page.height.toDouble()/page.width.coerceAtLeast(1);val w=minOf(width,(3600/ratio).toInt().coerceAtLeast(1));val h=(w*ratio).toInt().coerceIn(1,3600)
-    val bmp=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);bmp.eraseColor(android.graphics.Color.WHITE);page.render(bmp,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);bmp to pdf.pageCount
+    val size = PdfRenderBudget.fit(page.width, page.height, width)
+    val bitmap = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
+    try {
+     bitmap.eraseColor(android.graphics.Color.WHITE)
+     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+     bitmap to pdf.pageCount
+    } catch (error: Exception) {
+     bitmap.recycle()
+     throw error
+    }
    }
   } }
- } catch(e:Exception){null to 0}
+ } catch(error: Exception){
+  android.util.Log.w("AQLAM", "Could not render PDF page", error)
+  null to 0
+ }
  private fun epubCover(path:String):Bitmap? = try { java.util.zip.ZipFile(path).use { zip -> val entry=zip.entries().asSequence().firstOrNull { !it.isDirectory && it.name.contains("cover",true) && it.name.substringAfterLast('.').lowercase() in setOf("jpg","jpeg","png","webp") && it.size in 1..10000000 }; if(entry==null) null else zip.getInputStream(entry).use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize=4 }) } } } catch(e:Exception){null}
  @Composable
  internal fun ExternalBookButton(book: BookEntry, arabic: Boolean) {
